@@ -83,8 +83,8 @@ docker compose logs -f
 
 - Docker runs headlessly in both rewards modes.
 - Settings live at **`config/config.json` on the host**.
-- Every startup copies the bundled image's `config.default.json` over that file, then applies supported environment overrides. Back up mounted settings before updating or restarting; see the [configuration overwrite caveat](../OPERATION_GUIDE.md#configuration-overwrite-caveat).
-- Use supported `CONFIG_*` environment overrides to carry settings through startup, or build a local image containing your intended root `config.json`.
+- Startup initializes `config/config.json` from the bundled image's `config.default.json` only when missing or empty, retaining persisted changes across restarts before applying `CONFIG_AUTO_SYNC` and supported `CONFIG_*` environment overrides; see [configuration persistence](../OPERATION_GUIDE.md#configuration-persistence).
+- Use supported `CONFIG_*` environment overrides when you want specific settings enforced on every startup.
 - Keep the supplied `config`, `sessions` and `diagnostics` volume mounts.
 - Saved schedules override `CRON_SCHEDULE`; see [API scheduling](control-api.md#scheduling).
 - For manual API-only runs, disable the saved schedule, set `RUN_ON_START=false` and clear `CRON_SCHEDULE`.

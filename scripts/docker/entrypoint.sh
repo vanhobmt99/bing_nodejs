@@ -37,10 +37,14 @@ if [ -d "$CONFIG_FILE" ]; then
     exit 1
 fi
 
-if [ -f "$SCRIPT_DIR/config.default.json" ]; then
-    mkdir -p "$(dirname "$CONFIG_FILE")"
-    cp -f "$SCRIPT_DIR/config.default.json" "$CONFIG_FILE"
-    docker_log entrypoint info "[entrypoint] Loaded config/config.json from bundled config.json."
+mkdir -p "$(dirname "$CONFIG_FILE")"
+if [ ! -s "$CONFIG_FILE" ]; then
+    if [ -f "$SCRIPT_DIR/config.default.json" ]; then
+        cp "$SCRIPT_DIR/config.default.json" "$CONFIG_FILE"
+        docker_log entrypoint info "[entrypoint] Initialized config/config.json from bundled config.json."
+    fi
+else
+    docker_log entrypoint info "[entrypoint] Retaining existing config/config.json."
 fi
 
 SYNC_ARGS=(--config "$CONFIG_FILE")

@@ -58,18 +58,16 @@ export class AccountRunner {
 
                 const profileCountry = normalizeCountry(data.dashboard.userProfile.attributes.country)
 
-                if (account.geoLocale === 'auto') {
-                    if (profileCountry) {
-                        saveResolvedRegion(this.bot.config.sessionPath, accountEmail, profileCountry)
-                    } else {
-                        this.bot.logger.warn(
-                            'main',
-                            'GEO-LOCALE',
-                            `Microsoft profile returned an invalid country; retaining ${
-                                this.bot.accountLocale.country ?? 'US fallback'
-                            }`
-                        )
-                    }
+                if (profileCountry && this.bot.config.sessionPath) {
+                    saveResolvedRegion(this.bot.config.sessionPath, accountEmail, profileCountry)
+                } else if (account.geoLocale === 'auto' && !profileCountry) {
+                    this.bot.logger.warn(
+                        'main',
+                        'GEO-LOCALE',
+                        `Microsoft profile returned an invalid country; retaining ${
+                            this.bot.accountLocale.country ?? 'US fallback'
+                        }`
+                    )
                 }
 
                 this.bot.accountLocale = resolveAccountLocale(account, profileCountry ?? this.bot.accountLocale.country)

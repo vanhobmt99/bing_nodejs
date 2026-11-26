@@ -358,3 +358,236 @@ test('selectEarnSweepCandidates retries failed, unconfirmed, and newly discovere
         ['failed-offer', 'unconfirmed-offer', 'new-offer']
     )
 })
+
+test('search_completion records verified quota completion, skips zero-point unverified probes, and clears with sessions', async t => {
+    const fs = await import('node:fs')
+    const os = await import('node:os')
+    const path = await import('node:path')
+    const { spawn } = await import('node:child_process')
+    const { fileURLToPath } = await import('node:url')
+    const { closeSessionStore, isSearchCompleted, loadResolvedRegion, markSearchCompleted } =
+        await import('../dist/session/SessionStore.js')
+    const { SearchManager } = await import('../dist/rewards/shared/search/SearchManager.js')
+    const { ApiSearch } = await import('../dist/rewards/api/search/ApiSearch.js')
+    const { AccountRunner } = await import('../dist/core/AccountRunner.js')
+    const { openSessionDb, clearSessionRows, closeSessionDb } = await import('../scripts/lib/sessionDatabase.cjs')
+
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'rewards-session-tracking-'))
+    const sessionDir = path.join(tempRoot, 'sessions')
+    t.after(() => {
+        closeSessionStore()
+        fs.rmSync(tempRoot, { recursive: true, force: true })
+    })
+
+    const email = 'tracking@example.test'
+    const localDate = '11/24/2026'
+
+    const makeSearchBot = () => ({
+        currentAccountEmail: email,
+        isMobile: true,
+        signal: new AbortController().signal,
+        config: {
+            sessionPath: sessionDir,
+            globalTimeout: 100,
+            workers: { doMobileSearch: true, doDesktopSearch: true },
+            searchSettings: { runOnZeroPoints: false, searchDelay: { min: 0, max: 0 } }
+        },
+        userData: { currentPoints: 100, timezone: 'Asia/Ho_Chi_Minh' },
+        utils: {
+            formatDate: () => localDate,
+            randomDelay: () => 0,
+            wait: async () => undefined
+        },
+        rewards: {
+            getEarnSearchQuota: async () => null,
+            getDashboardData: async () => ({
+                dashboard: { userStatus: { availablePoints: 100, counters: {} } }
+            })
+        },
+        logger: { debug() {}, info() {}, warn() {}, error() {}, success() {}, event() {} },
+        recordActivity() {}
+    })
+
+    const manager = new SearchManager(makeSearchBot())
+    const completedQuotaState = {
+        dashboard: {
+            userStatus: {
+                availablePoints: 250,
+                counters: {
+                    pcSearch: [{ pointProgress: 90, pointProgressMax: 90 }],
+                    mobileSearch: [{ pointProgress: 60, pointProgressMax: 60 }]
+                }
+            }
+        }
+    }
+
+    const planWhenComplete = await manager.planSearches(completedQuotaState)
+    assert.equal(planWhenComplete.doMobile, false)
+    assert.equal(planWhenComplete.doDesktop, false)
+    assert.equal(isSearchCompleted(sessionDir, email, true, localDate), true)
+    assert.equal(isSearchCompleted(sessionDir, email, false, localDate), true)
+
+    // When dashboard counters later become unavailable on the same day, cached completion avoids redundant probes.
+    const unavailableState = {
+        dashboard: { userStatus: { availablePoints: 250, counters: {} } }
+    }
+    const planWhenUnavailable = await manager.planSearches(unavailableState)
+    assert.equal(planWhenUnavailable.doMobile, false)
+    assert.equal(planWhenUnavailable.doDesktop, false)
+
+    // ApiSearch zero-point unverified probe must NOT mark search completed.
+    const probeEmail = 'probe-zero@example.test'
+    const apiBot = {
+        ...makeSearchBot(),
+        currentAccountEmail: probeEmail
+    }
+    const apiSearch = new ApiSearch(apiBot)
+    apiSearch.searchProgress.getMissing = async () => ({
+        available: false,
+        edgePoints: 0,
+        desktopPoints: 0,
+        mobilePoints: 0,
+        totalPoints: 0
+    })
+    apiSearch.searchApi.report = async () => ({
+        ig: 'test-ig',
+        acknowledged: true,
+        balance: 100,
+        searchPointsEarned: null,
+        searchPointsLimit: null
+    })
+    const originalPrepare = (await import('../dist/rewards/shared/query/SearchQueryQueue.js')).SearchQueryQueue
+        .prototype.prepare
+    const originalNext = (await import('../dist/rewards/shared/query/SearchQueryQueue.js')).SearchQueryQueue.prototype
+        .next
+    const { SearchQueryQueue } = await import('../dist/rewards/shared/query/SearchQueryQueue.js')
+    SearchQueryQueue.prototype.prepare = async () => 5
+    let qIdx = 0
+    SearchQueryQueue.prototype.next = async () => ({ text: `probe query ${++qIdx}`, source: 'local' })
+    try {
+        const gained = await apiSearch.search(true)
+        assert.equal(gained, 0)
+        assert.equal(isSearchCompleted(sessionDir, probeEmail, true, localDate), false)
+    } finally {
+        SearchQueryQueue.prototype.prepare = originalPrepare
+        SearchQueryQueue.prototype.next = originalNext
+    }
+
+    // AccountRunner stores resolved_region in account_metadata even when geoLocale is explicit, while keeping VN locale.
+    const runnerBot = {
+        cancellation: new AbortController(),
+        signal: new AbortController().signal,
+        accountState: { reset() {}, signal: new AbortController().signal },
+        userData: { initialPoints: 0, currentPoints: 0, langCode: 'vi', geoLocale: 'VN' },
+        accessTokens: { mobile: '', desktop: '' },
+        appIdentity: null,
+        browser: { userAgentManager: { reset() {} } },
+        cookies: { mobile: [], desktop: [] },
+        resetRewardsPageStates() {},
+        searchTopicsCache: null,
+        attemptedPunchcardChildren: new Set(),
+        rewards: {
+            reset() {},
+            getDashboardData: async () => ({
+                sourceInfo: { source: 'api', missingSections: [] },
+                dashboard: {
+                    userStatus: { availablePoints: 500 },
+                    userWarnings: [],
+                    userProfile: { attributes: { country: 'US' } }
+                }
+            })
+        },
+        sessions: {
+            signIn: async () => undefined,
+            closeAll: async () => undefined
+        },
+        config: {
+            sessionPath: sessionDir,
+            rewardsMode: 'browser',
+            ensureStreakProtection: false,
+            experimental: { edgeBrowsing: false }
+        },
+        accountLocale: {
+            language: 'vi',
+            country: 'VN',
+            locale: 'vi-VN',
+            acceptedLocales: ['vi-VN', 'vi'],
+            acceptLanguage: 'vi-VN,vi;q=0.9'
+        },
+        http: { setDefaultHeaders() {} },
+        activities: { ensureStreakProtection: async () => undefined },
+        observeStreaks() {},
+        reactSnapshot: undefined,
+        logger: { debug() {}, warn() {} }
+    }
+    const runner = new AccountRunner(runnerBot, () => ({
+        run: async () => ({ initialPoints: 500, collectedPoints: 25 })
+    }))
+    await runner.run({ email, password: 'synthetic-password', geoLocale: 'VN', langCode: 'vi-VN' })
+    assert.equal(loadResolvedRegion(sessionDir, email), 'US')
+    assert.equal(runnerBot.accountLocale.country, 'VN')
+
+    // Clearing session rows also clears search_completion and account_metadata.
+    markSearchCompleted(sessionDir, probeEmail, false, localDate)
+    closeSessionStore()
+    const db = openSessionDb(path.join(sessionDir, 'sessions.db'))
+    try {
+        clearSessionRows(db, email)
+    } finally {
+        closeSessionDb(db, { checkpoint: true })
+    }
+    assert.equal(loadResolvedRegion(sessionDir, email), undefined)
+    assert.equal(isSearchCompleted(sessionDir, email, true, localDate), false)
+    assert.equal(isSearchCompleted(sessionDir, probeEmail, false, localDate), true)
+    closeSessionStore()
+
+    // Tracked CLI runner writes run-history.json, search events.jsonl, and diagnostics/runs/run-*.log.
+    const managedCwd = path.join(tempRoot, 'managed-project')
+    fs.mkdirSync(managedCwd, { recursive: true })
+    const fakeBotPath = path.join(managedCwd, 'fake-bot.cjs')
+    fs.writeFileSync(
+        fakeBotPath,
+        `
+        const emit = event => console.log('__REWARDS_EVENT__ ' + JSON.stringify({
+            version: 2,
+            runId: process.env.REWARDS_RUN_ID,
+            ts: new Date().toISOString(),
+            ...event
+        }))
+        emit({ user: 'MAIN', platform: 'MAIN', level: 'info', title: 'RUN-START', message: 'Starting Microsoft Rewards Script | v5.0.0 | Accounts: 1 | Clusters: 1', consoleAllowed: true })
+        emit({ user: 'tracked@example.test', platform: 'DESKTOP', level: 'info', title: 'SEARCH-DIAGNOSTIC', message: 'stage=signin | status=verified | reason=bing-signin-evidence', consoleAllowed: false, data: { kind: 'search-diagnostic', stage: 'signin', status: 'verified', reason: 'bing-signin-evidence', attempt: 1 } })
+        emit({ user: 'MAIN', platform: 'MAIN', level: 'info', title: 'ACCOUNT-END', message: 'Finished account: tracked@example.test', consoleAllowed: true, data: { kind: 'account', email: 'tracked@example.test', status: 'completed', initialPoints: 100, currentBalance: 150, pointsGained: 50, pointsKnown: true, durationSeconds: 1.2 } })
+        emit({ user: 'MAIN', platform: 'MAIN', level: 'info', title: 'RUN-END', message: 'Completed all accounts', consoleAllowed: true, data: { kind: 'run', status: 'completed', accountsProcessed: 1, pointsGained: 50, pointsKnown: true, initialPoints: 100, currentBalance: 150, runtimeMinutes: 0.1 } })
+        `,
+        'utf8'
+    )
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+    const runnerScript = path.join(repoRoot, 'scripts', 'main', 'runManaged.js')
+    const exitCode = await new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [runnerScript], {
+            cwd: repoRoot,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: {
+                ...process.env,
+                REWARDS_PROJECT_ROOT: managedCwd,
+                REWARDS_MANAGED_ENTRY: fakeBotPath
+            }
+        })
+        child.once('error', reject)
+        child.once('close', code => resolve(code))
+    })
+    assert.equal(exitCode, 0)
+    const savedHistory = JSON.parse(fs.readFileSync(path.join(managedCwd, 'config', 'run-history.json'), 'utf8'))
+    assert.equal(savedHistory.length, 1)
+    assert.equal(savedHistory[0].exit.status, 'completed')
+    assert.equal(savedHistory[0].run.collected, 50)
+    const savedDiag = JSON.parse(
+        fs.readFileSync(path.join(managedCwd, 'diagnostics', 'search', 'events.jsonl'), 'utf8').trim()
+    )
+    assert.equal(savedDiag.email, 'tracked@example.test')
+    assert.equal(savedDiag.status, 'verified')
+    const runLogs = fs.readdirSync(path.join(managedCwd, 'diagnostics', 'runs')).filter(f => f.startsWith('run-'))
+    assert.equal(runLogs.length, 1)
+    const runLogContent = fs.readFileSync(path.join(managedCwd, 'diagnostics', 'runs', runLogs[0]), 'utf8')
+    assert.match(runLogContent, /Completed all accounts/)
+})

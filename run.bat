@@ -42,10 +42,10 @@ if errorlevel 1 (
 echo.
 
 echo ========================================================
-echo   BAT DAU CHAY TOOL
+echo   BAT DAU CHAY TOOL (CO LUU LICH SU VA LOG)
 echo ========================================================
 echo.
-call npm start
+call npm run start:tracked
 
 echo.
 echo ========================================================

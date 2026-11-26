@@ -55,7 +55,7 @@ Select **Rewards Prometheus** as the data source and **local** as the deployment
 
 ### Update the local stack
 
-Back up `config/config.json` before restarting: the application image currently overwrites it from its bundled config on startup. See the [configuration overwrite caveat](../OPERATION_GUIDE.md#configuration-overwrite-caveat). Update the checkout and check the registry for every service with:
+Persisted `config/config.json` settings survive container restarts, followed by any configured `CONFIG_*` environment overrides; see [configuration persistence](../OPERATION_GUIDE.md#configuration-persistence). Update the checkout and check the registry for every service with:
 
 ```bash
 git pull --ff-only

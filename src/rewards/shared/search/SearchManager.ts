@@ -4,7 +4,7 @@ import { executionContext } from '../../../core/ExecutionContext'
 import type { Account } from '../../../core/Account'
 import { SearchProgress, applyEarnSearchQuota, type SearchQuota } from './SearchProgress'
 import type { RewardsState } from '../../types/RewardsState'
-import { isSearchCompleted } from '../../../session/SessionStore'
+import { isSearchCompleted, markSearchCompleted } from '../../../session/SessionStore'
 
 export interface SearchPlan {
     mobileQuotaKnown: boolean
@@ -36,15 +36,24 @@ export class SearchManager {
 
         const runOnZero = this.bot.config.searchSettings.runOnZeroPoints
         const email = this.bot.currentAccountEmail
+        const sessionPath = this.bot.config.sessionPath
         const localDate = this.bot.utils.formatDate(Date.now(), this.bot.userData.timezone)
+        if (email && sessionPath) {
+            if (quotas.mobile.available && mobileMissing <= 0) {
+                markSearchCompleted(sessionPath, email, true, localDate)
+            }
+            if (desktopQuota.available && desktopMissing <= 0) {
+                markSearchCompleted(sessionPath, email, false, localDate)
+            }
+        }
         const mobileCachedComplete =
             !runOnZero &&
             !quotas.mobile.available &&
-            Boolean(email && isSearchCompleted(this.bot.config.sessionPath, email, true, localDate))
+            Boolean(email && sessionPath && isSearchCompleted(sessionPath, email, true, localDate))
         const desktopCachedComplete =
             !runOnZero &&
             !desktopQuota.available &&
-            Boolean(email && isSearchCompleted(this.bot.config.sessionPath, email, false, localDate))
+            Boolean(email && sessionPath && isSearchCompleted(sessionPath, email, false, localDate))
 
         const doMobile =
             this.bot.config.workers.doMobileSearch &&

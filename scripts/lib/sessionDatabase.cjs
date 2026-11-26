@@ -71,6 +71,12 @@ function clearSessionRows(db, email) {
     } catch {
         /* Older databases may not have account metadata yet. */
     }
+    try {
+        if (email) db.prepare('DELETE FROM search_completion WHERE LOWER(email) = LOWER(?)').run(email)
+        else db.prepare('DELETE FROM search_completion').run()
+    } catch {
+        /* Older databases may not have search completion yet. */
+    }
     return Number(info.changes)
 }
 

@@ -4,7 +4,7 @@ Review scope: account execution, Control API authentication, live account state,
 
 ## Finding
 
-**P1: Docker restarts overwrite persisted configuration.** In [entrypoint.sh](../scripts/docker/entrypoint.sh#L40), startup unconditionally copies the bundled `config.default.json` over the volume-backed `config/config.json`. As a result, changes saved through `PUT /config` or `PATCH /config` are discarded when the container restarts or is recreated. Settings such as disabled workers and account delays return to the bundled values. The default should initialize a missing file; an existing persisted configuration should survive startup and then receive any configured environment overrides. This existing behavior is not changed by the monitoring integration.
+**Resolved (was P1): Docker restarts preserve persisted configuration.** In [entrypoint.sh](../scripts/docker/entrypoint.sh#L40), startup initializes `config/config.json` from the bundled `config.default.json` only when the volume-backed file is missing or empty, retaining changes saved through `PUT /config` or `PATCH /config` across restarts before applying `CONFIG_AUTO_SYNC` and `CONFIG_*` environment overrides.
 
 ## Monitoring Changes
 

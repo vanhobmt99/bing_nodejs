@@ -57,7 +57,7 @@ Browser mode can still use HTTP/app actions. API mode still requires browser aut
 - `SessionStore.ts` uses Node's `node:sqlite` and `scripts/lib/sessionDatabase.cjs`. The database stores desktop/mobile state, fingerprints, resolved regions, and per-date search completion. Its default location is `sessions/sessions.db`.
 - Browser authentication is under `src/browser/auth`; automated login-session generation is under `src/session`. Interactive maintenance commands live under `scripts/main`.
 
-The Docker entrypoint has additional configuration behavior, including an overwrite on startup. See [OPERATION_GUIDE.md](OPERATION_GUIDE.md) before relying on mounted settings surviving a restart.
+The Docker entrypoint initializes a missing or empty `config/config.json` from the bundled default, retains existing persisted settings across restarts, and applies configured sync and environment overrides; see [OPERATION_GUIDE.md](OPERATION_GUIDE.md).
 
 ## Control API and Observability
 
@@ -81,7 +81,7 @@ Control API metrics
   -> Prometheus or Alloy -> local Grafana or Grafana Cloud
 ```
 
-Event producers are in `src/logging`; consumers and validation are in `src/control-api/logs`. `metrics.js` renders Prometheus samples, and `searchDiagnosticLog.js` writes allowlisted diagnostic fields with rotation. Account observations require API-managed work; standalone CLI runs do not populate its managed run history.
+Event producers are in `src/logging`; consumers and validation are in `src/control-api/logs`. `metrics.js` renders Prometheus samples, and `searchDiagnosticLog.js` writes allowlisted diagnostic fields with rotation. Account observations require `ProcessManager`-managed work (`npm run api` or `npm run start:tracked`); raw `npm start` runs do not populate `config/run-history.json`.
 
 Point accounting distinguishes observed balances, verified credit, activity confirmation, and unknown data. Metrics/tests preserve known zeroes and omit unavailable values. Session-generation jobs and removed accounts must not become new rewards observations. Retained-history gauges are not lifetime counters.
 

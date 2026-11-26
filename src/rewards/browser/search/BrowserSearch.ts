@@ -68,16 +68,20 @@ export class BrowserSearch extends BaseActivity {
                 stats.stagnant,
                 tracker.stagnantLimit
             )
-            if (boundedCompleted && (stats.totalGained ?? 0) > 0) {
+            const shouldPersistCompletion =
+                tracker.quotaComplete() || (boundedCompleted && (stats.totalGained ?? 0) > 0)
+            if (shouldPersistCompletion) {
                 const email = this.bot.currentAccountEmail
-                if (email) {
+                if (email && this.bot.config.sessionPath) {
                     const localDate = this.bot.utils.formatDate(Date.now(), this.bot.userData.timezone)
                     markSearchCompleted(this.bot.config.sessionPath, email, isMobile, localDate)
-                    this.bot.logger.info(
-                        isMobile,
-                        tracker.context,
-                        `No points after ${tracker.stagnantLimit} probes; cached ${isMobile ? 'mobile' : 'desktop'} search as complete for today`
-                    )
+                    if (boundedCompleted) {
+                        this.bot.logger.info(
+                            isMobile,
+                            tracker.context,
+                            `No points after ${tracker.stagnantLimit} probes; cached ${isMobile ? 'mobile' : 'desktop'} search as complete for today`
+                        )
+                    }
                 }
             }
 

@@ -57,9 +57,10 @@ Set `rewardsMode` to `browser` or `api` in configuration, or use `CONFIG_REWARDS
 
 ```bash
 npm start
+npm run start:tracked
 ```
 
-This starts a real rewards job for configured accounts. `npm run ts-start` and `npm run dev` also execute the bot; they are not passive compilation or watch commands. Stop a foreground process with Ctrl+C and allow cleanup to finish.
+`npm start` runs a direct rewards job for configured accounts. `npm run start:tracked` runs the same job through `ProcessManager` so CLI or batch runs also persist summaries to `config/run-history.json`, search diagnostics to `diagnostics/search/events.jsonl`, and plain-text logs to `diagnostics/runs/`. `npm run ts-start` and `npm run dev` also execute the bot; they are not passive compilation or watch commands. Stop a foreground process with Ctrl+C and allow cleanup to finish.
 
 For interactive sign-in without running rewards tasks:
 
@@ -119,11 +120,11 @@ The default service pulls `ghcr.io/vanhobmt99/bing_nodejs:latest` from GHCR. Its
 
 For manual API-only operation, enable `API_MODE`, configure `API_TOKEN`, set `RUN_ON_START: 'false'`, clear `CRON_SCHEDULE`, and disable any persisted schedule. `API_MODE` enables the server; `CONFIG_REWARDS_MODE` selects the rewards transport. Saved scheduling settings take precedence over the initial cron environment setting.
 
-### Configuration Overwrite Caveat
+### Configuration Persistence
 
-The current image bundles the build-time root `config.json` as `config.default.json`. On every startup, [scripts/docker/entrypoint.sh](scripts/docker/entrypoint.sh) copies that file over the mounted `config/config.json`, then applies config synchronization and environment overrides. Existing mounted settings and changes saved through the API can therefore be overwritten by a restart or recreation.
+The image bundles the build-time root `config.json` as `config.default.json`. On startup, [scripts/docker/entrypoint.sh](scripts/docker/entrypoint.sh) copies `config.default.json` to `config/config.json` only when the persisted file is missing or empty, retaining existing mounted settings and changes saved through `PUT /config` or `PATCH /config` across restarts before running config synchronization and `CONFIG_*` environment overrides.
 
-Back up the mounted config before restarting. To carry intended settings through startup, use supported `CONFIG_*` environment overrides or update the bundled root config and rebuild the image. `CONFIG_AUTO_SYNC` controls adding missing defaults; it does not prevent this overwrite. This is also recorded in [docs/code-review.md](docs/code-review.md).
+`CONFIG_AUTO_SYNC` adds newly introduced built-in defaults to an existing `config/config.json`, while explicit `CONFIG_*` environment variables override their corresponding keys on every startup. To reset a persisted Docker config to bundled defaults, remove `config/config.json` while stopped and start the container again.
 
 Validate without printing the resolved credentials, then start the deployment when ready to run its configured services and jobs:
 
@@ -199,7 +200,7 @@ docker compose -f compose.yaml -f compose.monitoring.yaml up -d --pull always --
 
 The overlay adds Prometheus, Grafana, Loki, and a log collector. Grafana defaults to `http://127.0.0.1:3000/d/rewards-accounts`; search diagnostics use `/d/rewards-search-diagnostics`. Set `GRAFANA_PORT` if 3000 is occupied. Grafana initializes its administrator credentials on first startup; changing `.env` later does not reset an existing stored password.
 
-To update the application and the complete local monitoring stack, back up the mounted application config, then run:
+To update the application and the complete local monitoring stack, run:
 
 ```bash
 git pull --ff-only
@@ -218,9 +219,9 @@ The account metrics and persisted search diagnostics track work managed through 
 | ------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `.env`                    | Local credentials and environment settings.                                                               |
 | `config.json`             | Local runtime settings; Docker links this to its mounted config.                                          |
-| `config/config.json`      | Docker's mounted runtime settings, subject to the startup overwrite above.                                |
+| `config/config.json`      | Docker's persisted runtime settings, initialized on first start and subject to `CONFIG_*` overrides.      |
 | `config/schedule.json`    | Default saved schedule location.                                                                          |
-| `config/run-history.json` | Completed Control API run summaries.                                                                      |
+| `config/run-history.json` | Completed Control API or `start:tracked` run summaries.                                                   |
 | `sessions/sessions.db`    | Default SQLite session store, with cookies, fingerprints, region metadata, and search completion records. |
 | `diagnostics/`            | Failure captures and Control API-managed search diagnostic logs.                                          |
 | Named monitoring volumes  | Grafana, Prometheus, Loki, and collector state.                                                           |
@@ -246,7 +247,7 @@ The last two delete saved login state; stop active runs first. `npm run clear-di
 | Chromium missing or fails to launch            | Reinstall the matching browser revision; check Linux libraries and display/headless settings.               |
 | Background login requires an interactive code  | Complete manual login on a graphical desktop, then reuse its saved sessions.                                |
 | API rejects requests or cannot bind            | Check the matching token, binding/origin rules, and port availability; choose another `API_PORT` if needed. |
-| Docker changes disappear after restart         | Inspect the bundled-config overwrite and `CONFIG_*` overrides described above.                              |
+| Docker changes reset on startup                | Check `CONFIG_*` environment overrides, which re-apply on every container startup.                          |
 | Grafana shows Unknown or no observations       | Check API-managed run history, scraper authentication, and collector health; unknown does not mean zero.    |
 | Search diagnostic file is absent               | Confirm runs are API-managed and inspect diagnostics directory permissions and disk space.                  |
 

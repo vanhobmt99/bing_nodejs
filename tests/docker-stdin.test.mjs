@@ -325,4 +325,8 @@ test('Docker configuration and shell scripts enable interactive stdin with LF en
         const raw = fs.readFileSync(path.join(repoRoot, relPath), 'utf8')
         assert.equal(raw.includes('\r'), false, `${relPath} must use LF line endings for Linux containers`)
     }
+
+    const entrypoint = fs.readFileSync(path.join(repoRoot, 'scripts/docker/entrypoint.sh'), 'utf8')
+    assert.match(entrypoint, /if \[ ! -s "\$CONFIG_FILE" \]; then/)
+    assert.doesNotMatch(entrypoint, /cp -f "\$SCRIPT_DIR\/config\.default\.json" "\$CONFIG_FILE"/)
 })

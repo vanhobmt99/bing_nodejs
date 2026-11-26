@@ -12,6 +12,7 @@
         "install:browser": "patchright install chromium",
         "build": "rimraf dist && tsc && node ./scripts/main/copyAssets.js",
         "start": "node ./dist/index.js",
+        "start:tracked": "node ./scripts/main/runManaged.js",
         "ts-start": "ts-node ./src/index.ts",
         "dev": "ts-node ./src/index.ts -dev",
         "api": "node ./dist/control-api/server.js",

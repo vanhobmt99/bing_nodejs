@@ -192,23 +192,26 @@ export class ApiSearch extends BaseActivity {
 
             const finalQuota = await this.searchProgress.getMissing(isMobile)
             const boundedCompleted = shouldCacheSearchCompletion(quotaAvailable, stagnant, stagnantLimit)
+            const quotaVerifiedComplete = finalQuota.available !== false && finalQuota.totalPoints <= 0
             const completed =
                 finalQuota.available !== false
-                    ? finalQuota.totalPoints <= 0 || (zeroPointRun && performed > 0)
+                    ? quotaVerifiedComplete || (zeroPointRun && performed > 0)
                     : boundedCompleted
             const totalGained =
                 this.searchProgress.gained(missing, finalQuota) ??
                 (!quotaAvailable ? Math.max(0, Number(this.bot.userData.currentPoints ?? 0) - startBalance) : null)
-            if (boundedCompleted) {
+            if (quotaVerifiedComplete || (boundedCompleted && (totalGained ?? 0) > 0)) {
                 const email = this.bot.currentAccountEmail
-                if (email) {
+                if (email && this.bot.config.sessionPath) {
                     const localDate = this.bot.utils.formatDate(Date.now(), this.bot.userData.timezone)
                     markSearchCompleted(this.bot.config.sessionPath, email, isMobile, localDate)
-                    this.bot.logger.info(
-                        isMobile,
-                        'SEARCH-BING',
-                        `No points after ${stagnantLimit} probes; cached ${isMobile ? 'mobile' : 'desktop'} search as complete for today`
-                    )
+                    if (boundedCompleted) {
+                        this.bot.logger.info(
+                            isMobile,
+                            'SEARCH-BING',
+                            `No points after ${stagnantLimit} probes; cached ${isMobile ? 'mobile' : 'desktop'} search as complete for today`
+                        )
+                    }
                 }
             }
             this.bot.recordActivity(

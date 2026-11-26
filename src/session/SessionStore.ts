@@ -180,15 +180,20 @@ export function isSearchCompleted(sessionPath: string, email: string, isMobile: 
     return row !== undefined
 }
 
+const SEARCH_COMPLETION_RETENTION_MS = 30 * 86_400_000
+
 export function markSearchCompleted(sessionPath: string, email: string, isMobile: boolean, localDate: string): void {
-    getDb(sessionPath)
+    const database = getDb(sessionPath)
+    const now = Date.now()
+    database
         .prepare(
             `INSERT INTO search_completion (email, platform, local_date, updated_at)
              VALUES (?, ?, ?, ?)
              ON CONFLICT(email, platform, local_date)
              DO UPDATE SET updated_at = excluded.updated_at`
         )
-        .run(email, platformOf(isMobile), localDate, Date.now())
+        .run(email, platformOf(isMobile), localDate, now)
+    database.prepare('DELETE FROM search_completion WHERE updated_at < ?').run(now - SEARCH_COMPLETION_RETENTION_MS)
 }
 
 export function closeSessionStore(): void {
