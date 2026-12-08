@@ -9,7 +9,7 @@ function readForce(body) {
 }
 
 export function createRunRoutes({ pm, allowEnvOverrides, shutdown }) {
-    return async (req, res, url, method, pathname) => {
+    return async (req, res, _url, method, pathname) => {
         // start or restart
         if (method === 'POST' && (pathname === '/start' || pathname === '/restart')) {
             const restarting = pathname === '/restart'

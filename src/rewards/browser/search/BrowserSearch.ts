@@ -1,4 +1,4 @@
-import { waitBeforeSearch } from '../../shared/search/SearchDelay'
+import { waitBeforeSearch, waitForSearchCooldownRecovery } from '../../shared/search/SearchDelay'
 import { activityFailure, activityResult } from '../../shared/ActivityResult'
 import { browserTimeout } from '../../../browser/BrowserTiming'
 import { BrowserTaskPage } from '../../../browser/BrowserTaskPage'
@@ -317,25 +317,18 @@ export class BrowserSearch extends BaseActivity {
                     (stats.totalGained ?? 0) > 0 &&
                     stats.stagnant > 0 &&
                     stats.stagnant % 2 === 0 &&
-                    cooldownPauses < MAX_COOLDOWN_RECOVERY_PAUSES
+                    cooldownPauses < MAX_COOLDOWN_RECOVERY_PAUSES &&
+                    (await waitForSearchCooldownRecovery(
+                        this.bot,
+                        isMobile,
+                        tracker.context,
+                        `No credit across ${stats.stagnant} batches with points remaining (${cooldownPauses + 1}/${MAX_COOLDOWN_RECOVERY_PAUSES})`
+                    ))
                 ) {
-                    const maxSearchDelayMs = this.bot.utils.randomDelay(
-                        this.bot.config.searchSettings.searchDelay.max,
-                        this.bot.config.searchSettings.searchDelay.max
-                    )
-                    if (maxSearchDelayMs > 0) {
-                        cooldownPauses++
-                        const cooldownPauseMs = this.bot.utils.randomNumber(65000, 95000)
-                        this.searchCount = REFRESH_EVERY_SEARCHES
-                        nextBurstPauseAt = stats.performed + this.bot.utils.randomNumber(4, 7)
-                        this.bot.logger.info(
-                            isMobile,
-                            tracker.context,
-                            `No credit across ${stats.stagnant} batches with points remaining; pausing ${Math.round(cooldownPauseMs / 1000)}s for rate-limit recovery (${cooldownPauses}/${MAX_COOLDOWN_RECOVERY_PAUSES})`
-                        )
-                        await this.bot.utils.wait(cooldownPauseMs)
-                        continue
-                    }
+                    cooldownPauses++
+                    this.searchCount = REFRESH_EVERY_SEARCHES
+                    nextBurstPauseAt = stats.performed + this.bot.utils.randomNumber(4, 7)
+                    continue
                 }
 
                 if (!stopAfterMeasure && stats.performed >= nextBurstPauseAt) {

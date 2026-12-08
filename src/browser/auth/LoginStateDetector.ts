@@ -52,8 +52,7 @@ export const LOGIN_SELECTORS = {
     identityBanner: '[data-testid="identityBanner"]',
     otpCodeEntry: '[data-testid="codeEntry"]',
     backButton: '#back-button',
-    bingProfile: '#id_n',
-    otpInput: 'div[data-testid="codeEntry"]'
+    bingProfile: '#id_n'
 } as const
 
 export function isProofDestinationText(value: string): boolean {
@@ -160,8 +159,7 @@ export class LoginStateDetector {
             [LOGIN_SELECTORS.passwordlessNumber, 'LOGIN_PASSWORDLESS'],
             [LOGIN_SELECTORS.totpInput, '2FA_TOTP'],
             [LOGIN_SELECTORS.totpInputOld, '2FA_TOTP'],
-            [LOGIN_SELECTORS.otpCodeEntry, 'OTP_CODE_ENTRY'],
-            [LOGIN_SELECTORS.otpInput, 'OTP_CODE_ENTRY']
+            [LOGIN_SELECTORS.otpCodeEntry, 'OTP_CODE_ENTRY']
         ]
 
         const visibleBySelector = new Map<string, boolean | undefined>(

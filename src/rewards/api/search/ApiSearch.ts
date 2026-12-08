@@ -1,4 +1,4 @@
-import { waitBeforeSearch } from '../../shared/search/SearchDelay'
+import { waitBeforeSearch, waitForSearchCooldownRecovery } from '../../shared/search/SearchDelay'
 import { activityFailure, activityResult } from '../../shared/ActivityResult'
 import { SearchQueryQueue } from '../../shared/query/SearchQueryQueue'
 import { formatSearchQuery } from '../../shared/query/QueryContext'
@@ -195,22 +195,20 @@ export class ApiSearch extends BaseActivity {
                     break
                 }
 
-                if (cumulativeGained > 0 && stagnant > 0 && stagnant % 3 === 0 && cooldownPauses < 3) {
-                    const maxSearchDelayMs = this.bot.utils.randomDelay(
-                        this.bot.config.searchSettings.searchDelay.max,
-                        this.bot.config.searchSettings.searchDelay.max
-                    )
-                    if (maxSearchDelayMs > 0) {
-                        cooldownPauses++
-                        const cooldownPauseMs = this.bot.utils.randomNumber(65000, 95000)
-                        this.bot.logger.info(
-                            isMobile,
-                            'SEARCH-BING',
-                            `No credit for ${stagnant} checks after earning ${cumulativeGained} pts; pausing ${Math.round(cooldownPauseMs / 1000)}s for rate-limit recovery (${cooldownPauses}/3)`
-                        )
-                        await this.bot.utils.wait(cooldownPauseMs)
-                        continue
-                    }
+                if (
+                    cumulativeGained > 0 &&
+                    stagnant > 0 &&
+                    stagnant % 3 === 0 &&
+                    cooldownPauses < 3 &&
+                    (await waitForSearchCooldownRecovery(
+                        this.bot,
+                        isMobile,
+                        'SEARCH-BING',
+                        `No credit for ${stagnant} checks after earning ${cumulativeGained} pts (${cooldownPauses + 1}/3)`
+                    ))
+                ) {
+                    cooldownPauses++
+                    continue
                 }
 
                 await waitBeforeSearch(this.bot, isMobile)

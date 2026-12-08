@@ -78,7 +78,7 @@ function serveDiagnosticFile(directory, res, pathname) {
 }
 
 export function createDiagnosticRoutes(directory) {
-    return (req, res, url, method, pathname) => {
+    return (_req, res, _url, method, pathname) => {
         if (method === 'GET' && pathname === '/diagnostics') return sendJson(res, 200, listDiagnostics(directory))
         if (method === 'GET' && pathname.startsWith('/diagnostics/'))
             return serveDiagnosticFile(directory, res, pathname)

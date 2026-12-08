@@ -35,7 +35,7 @@ interface InternalBrowserObject {
     }
 }
 
-export function resolveBrowserChildProcess(browser: Browser): ChildProcess | null {
+function resolveBrowserChildProcess(browser: Browser): ChildProcess | null {
     try {
         const impl = (rebrowser as unknown as PatchrightInternal)._connection?.toImpl?.(browser) as
             InternalBrowserObject | undefined
@@ -45,10 +45,7 @@ export function resolveBrowserChildProcess(browser: Browser): ChildProcess | nul
     }
 }
 
-export function forceTerminateBrowserProcess(
-    child: ChildProcess | null,
-    platform: NodeJS.Platform = process.platform
-): void {
+function forceTerminateBrowserProcess(child: ChildProcess | null, platform: NodeJS.Platform = process.platform): void {
     if (!child) return
     const pid = child.pid
     if (typeof pid === 'number' && pid > 0 && child.exitCode === null && !child.killed) {

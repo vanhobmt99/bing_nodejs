@@ -281,30 +281,25 @@ export class Login {
     }
 
     private async clickPreferredFooterAction(page: Page): Promise<boolean> {
-        const actions = page.locator(`${this.selectors.footerAction}`)
+        const actions = page.locator(this.selectors.footerAction)
         const count = await actions.count().catch(() => 0)
+        const clickAt = async (index: number): Promise<boolean> => {
+            const selector = `${this.selectors.footerAction} >> nth=${index}`
+            if (await this.bot.browser.utils.click(page, selector)) return true
+            return ghostClick(page, actions.nth(index), browserTimeout(this.bot), this.bot.signal)
+                .then(() => true)
+                .catch(() => false)
+        }
+
         let firstVisibleIndex = -1
         for (let index = 0; index < count; index++) {
             const item = actions.nth(index)
             if (!(await item.isVisible().catch(() => false))) continue
             if (firstVisibleIndex === -1) firstVisibleIndex = index
             const text = (await item.innerText().catch(() => '')).trim()
-            if (!isProofDestinationText(text)) {
-                const selector = `${this.selectors.footerAction} >> nth=${index}`
-                if (await this.bot.browser.utils.click(page, selector)) return true
-                return ghostClick(page, item, browserTimeout(this.bot), this.bot.signal)
-                    .then(() => true)
-                    .catch(() => false)
-            }
+            if (!isProofDestinationText(text)) return clickAt(index)
         }
-        if (firstVisibleIndex >= 0) {
-            const fallback = actions.nth(firstVisibleIndex)
-            const selector = `${this.selectors.footerAction} >> nth=${firstVisibleIndex}`
-            if (await this.bot.browser.utils.click(page, selector)) return true
-            return ghostClick(page, fallback, browserTimeout(this.bot), this.bot.signal)
-                .then(() => true)
-                .catch(() => false)
-        }
+        if (firstVisibleIndex >= 0) return clickAt(firstVisibleIndex)
         return this.bot.browser.utils.click(page, this.selectors.footerAction)
     }
 

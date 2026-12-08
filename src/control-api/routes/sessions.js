@@ -5,7 +5,7 @@ import { resolveAccountSelection } from '../accounts.js'
 import { resolveSessionOptions } from '../../session/SessionGeneration.js'
 
 export function createSessionRoutes({ projectRoot, pm, allowEnvOverrides = false }) {
-    return async (req, res, url, method, pathname) => {
+    return async (req, res, _url, method, pathname) => {
         if (method === 'POST' && pathname === '/sessions/regenerate') {
             const body = await readJsonObject(req)
             rejectUnknownFields(body, ['accountIndex', 'excludedAccountIndexes', 'platform', 'fresh', 'env'])

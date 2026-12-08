@@ -201,10 +201,6 @@ export default class RewardsPageParser {
         return { max, progress, originalMax }
     }
 
-    getStreakProtection(html: string): StreakProtectionState | null {
-        return this.parseStreakProtection(this.flight.concatFlightChunks(html))
-    }
-
     buildId(html: string): string | null {
         const combined = this.flight.concatFlightChunks(html)
         return (
