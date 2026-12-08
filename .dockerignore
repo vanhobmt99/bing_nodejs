@@ -3,6 +3,10 @@ dist
 .git
 .gitignore
 .vscode
+.cursor
+.local-browsers/
+tests/
+scripts/tests/
 .DS_Store
 sessions/
 .dev/

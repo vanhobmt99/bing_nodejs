@@ -4,3 +4,4 @@ sessions/
 diagnostics/
 .dev/
 .local-browsers/
+scripts/tests/
