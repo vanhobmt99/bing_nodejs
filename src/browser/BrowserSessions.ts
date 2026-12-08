@@ -5,7 +5,7 @@ import { executionContext } from '../core/ExecutionContext'
 import { saveStorageState } from '../session/SessionStore'
 import { createSessionState } from '../session/SessionState'
 import { isBrowserClosedError } from '../util/Utils'
-import BrowserManager from './BrowserManager'
+import BrowserManager, { BROWSER_CLOSE_TIMEOUT_MS } from './BrowserManager'
 import { Login } from './auth/Login'
 import { closeRewardsTaskContext } from './RewardsBrowserContext'
 
@@ -177,9 +177,24 @@ export class BrowserSessions {
                 this.bot.logger.error(this.bot.isMobile, 'CLOSE-BROWSER', `Failed to save session: ${error}`)
             }
         } finally {
+            let closeTimer: ReturnType<typeof setTimeout> | undefined
             try {
-                await browser.close()
-                this.bot.logger.debug(this.bot.isMobile, 'CLOSE-BROWSER', 'Browser context closed')
+                const closed = await Promise.race([
+                    browser.close().then(() => true),
+                    new Promise<boolean>(resolve => {
+                        closeTimer = setTimeout(() => resolve(false), BROWSER_CLOSE_TIMEOUT_MS)
+                        closeTimer.unref()
+                    })
+                ])
+                if (closed) {
+                    this.bot.logger.debug(this.bot.isMobile, 'CLOSE-BROWSER', 'Browser context closed')
+                } else {
+                    this.bot.logger.warn(
+                        this.bot.isMobile,
+                        'CLOSE-BROWSER',
+                        `Browser context close timed out after ${Math.round(BROWSER_CLOSE_TIMEOUT_MS / 1000)}s; continuing shutdown`
+                    )
+                }
             } catch (error) {
                 if (isBrowserClosedError(error)) {
                     this.bot.logger.debug(this.bot.isMobile, 'CLOSE-BROWSER', 'Browser was already closed.')
@@ -190,6 +205,8 @@ export class BrowserSessions {
                         'Shutdown encountered an error, but process exiting.'
                     )
                 }
+            } finally {
+                if (closeTimer) clearTimeout(closeTimer)
             }
         }
     }

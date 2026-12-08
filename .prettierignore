@@ -2,3 +2,5 @@ dist/
 node_modules/
 sessions/
 diagnostics/
+.dev/
+.local-browsers/

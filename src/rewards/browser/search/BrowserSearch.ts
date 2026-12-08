@@ -26,13 +26,21 @@ const MEASURE_EVERY_SEARCHES = 4
 const POINTS_MAX_SEARCHES = 100
 const POINTS_STAGNANT_LIMIT = 10
 const UNKNOWN_QUOTA_STAGNANT_LIMIT = 3
+const MIN_MOBILE_SEARCH_CAP_POINTS = 60
+const MIN_DESKTOP_SEARCH_CAP_POINTS = 90
+const MAX_COOLDOWN_RECOVERY_PAUSES = 3
 
-export function searchStagnantLimit(quotaAvailable: boolean): number {
-    return quotaAvailable ? POINTS_STAGNANT_LIMIT : UNKNOWN_QUOTA_STAGNANT_LIMIT
+export function searchStagnantLimit(quotaAvailable: boolean, pointsGained = 0): number {
+    return quotaAvailable || pointsGained > 0 ? POINTS_STAGNANT_LIMIT : UNKNOWN_QUOTA_STAGNANT_LIMIT
 }
 
 export function shouldCacheSearchCompletion(quotaAvailable: boolean, stagnant: number, stagnantLimit: number): boolean {
     return !quotaAvailable && stagnant >= stagnantLimit
+}
+
+export function hasReachedMinimumSearchCap(isMobile: boolean, totalGained: number | null): boolean {
+    if (totalGained === null) return false
+    return totalGained >= (isMobile ? MIN_MOBILE_SEARCH_CAP_POINTS : MIN_DESKTOP_SEARCH_CAP_POINTS)
 }
 
 const RESULT_LINK = '#b_results .b_algo h2 a[href]:visible'
@@ -69,7 +77,7 @@ export class BrowserSearch extends BaseActivity {
                 tracker.stagnantLimit
             )
             const shouldPersistCompletion =
-                tracker.quotaComplete() || (boundedCompleted && (stats.totalGained ?? 0) > 0)
+                tracker.quotaComplete() || (boundedCompleted && hasReachedMinimumSearchCap(isMobile, stats.totalGained))
             if (shouldPersistCompletion) {
                 const email = this.bot.currentAccountEmail
                 if (email && this.bot.config.sessionPath) {
@@ -226,6 +234,7 @@ export class BrowserSearch extends BaseActivity {
 
             let nextMeasureAt = MEASURE_EVERY_SEARCHES
             let nextBurstPauseAt = this.bot.utils.randomNumber(3, 6)
+            let cooldownPauses = 0
 
             while (!tracker.done() && stats.performed < tracker.maxSearches && stats.stagnant < tracker.stagnantLimit) {
                 this.bot.signal.throwIfAborted()
@@ -301,6 +310,33 @@ export class BrowserSearch extends BaseActivity {
 
                 const stopAfterMeasure =
                     stats.performed >= tracker.maxSearches || tracker.done() || stats.stagnant >= tracker.stagnantLimit
+
+                if (
+                    !stopAfterMeasure &&
+                    shouldMeasure &&
+                    (stats.totalGained ?? 0) > 0 &&
+                    stats.stagnant > 0 &&
+                    stats.stagnant % 2 === 0 &&
+                    cooldownPauses < MAX_COOLDOWN_RECOVERY_PAUSES
+                ) {
+                    const maxSearchDelayMs = this.bot.utils.randomDelay(
+                        this.bot.config.searchSettings.searchDelay.max,
+                        this.bot.config.searchSettings.searchDelay.max
+                    )
+                    if (maxSearchDelayMs > 0) {
+                        cooldownPauses++
+                        const cooldownPauseMs = this.bot.utils.randomNumber(65000, 95000)
+                        this.searchCount = REFRESH_EVERY_SEARCHES
+                        nextBurstPauseAt = stats.performed + this.bot.utils.randomNumber(4, 7)
+                        this.bot.logger.info(
+                            isMobile,
+                            tracker.context,
+                            `No credit across ${stats.stagnant} batches with points remaining; pausing ${Math.round(cooldownPauseMs / 1000)}s for rate-limit recovery (${cooldownPauses}/${MAX_COOLDOWN_RECOVERY_PAUSES})`
+                        )
+                        await this.bot.utils.wait(cooldownPauseMs)
+                        continue
+                    }
+                }
 
                 if (!stopAfterMeasure && stats.performed >= nextBurstPauseAt) {
                     const burstPauseMs = this.bot.utils.randomNumber(25000, 55000)
@@ -589,12 +625,12 @@ class PointsTracker implements SearchTracker {
         try {
             const updated = await this.searchProgress.getMissing(this.isMobile)
             this.missing = updated
-            this.stagnantLimit = searchStagnantLimit(updated.available !== false)
             const currentBalance = Number(this.bot.userData.currentPoints ?? 0)
             const total =
                 this.baseline?.available !== false && updated.available !== false
                     ? this.searchProgress.gained(this.baseline!, updated)
                     : Math.max(0, currentBalance - this.baselineBalance)
+            this.stagnantLimit = searchStagnantLimit(updated.available !== false, total ?? 0)
             this.pointsGained = total
             if (total === null || total < this.measuredTotal) {
                 this.pointsGained = null

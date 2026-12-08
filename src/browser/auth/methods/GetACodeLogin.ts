@@ -75,7 +75,7 @@ export class CodeLogin {
         }
     }
 
-    async handle(page: Page): Promise<void> {
+    async handle(page: Page, recoveryEmail?: string): Promise<void> {
         try {
             this.bot.logger.debug(this.bot.isMobile, 'LOGIN-CODE', 'Code login authentication requested')
 
@@ -93,15 +93,39 @@ export class CodeLogin {
             const emailProofInput = await this.findEmailVerificationInput(page)
 
             if (emailProofInput) {
-                const maskedHint = emailMessage?.match(/[A-Za-z0-9._*+-]+@[A-Za-z0-9.*-]+\.[A-Za-z]{2,}/)?.[0]
-                this.bot.logger.info(
-                    this.bot.isMobile,
-                    'LOGIN-CODE',
-                    'Email verification challenge detected, awaiting email address'
-                )
-
                 let emailVerified = false
-                for (let attempt = 1; attempt <= this.maxManualAttempts; attempt++) {
+                if (recoveryEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recoveryEmail)) {
+                    this.bot.logger.debug(this.bot.isMobile, 'LOGIN-CODE', 'Trying configured recovery email first')
+                    if (await this.fillEmail(page, recoveryEmail)) {
+                        await waitForInputResponse(page, this.emailInputSelector, browserTimeout(this.bot))
+                        const emailError = await getErrorMessage(page)
+                        if (!emailError) {
+                            this.bot.logger.info(
+                                this.bot.isMobile,
+                                'LOGIN-CODE',
+                                'Configured recovery email accepted, verification code sent'
+                            )
+                            emailVerified = true
+                        } else {
+                            this.bot.logger.warn(
+                                this.bot.isMobile,
+                                'LOGIN-CODE',
+                                `Configured recovery email rejected: ${emailError}`
+                            )
+                        }
+                    }
+                }
+
+                const maskedHint = emailMessage?.match(/[A-Za-z0-9._*+-]+@[A-Za-z0-9.*-]+\.[A-Za-z]{2,}/)?.[0]
+                if (!emailVerified) {
+                    this.bot.logger.info(
+                        this.bot.isMobile,
+                        'LOGIN-CODE',
+                        'Email verification challenge detected, awaiting email address'
+                    )
+                }
+
+                for (let attempt = 1; !emailVerified && attempt <= this.maxManualAttempts; attempt++) {
                     const email = await promptInput({
                         question: maskedHint
                             ? `Enter the full email address for "${maskedHint}" to send the code to (waiting ${this.maxManualSeconds}s): `

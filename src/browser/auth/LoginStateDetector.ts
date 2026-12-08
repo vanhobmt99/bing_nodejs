@@ -30,8 +30,10 @@ export type LoginStateSnapshot = {
 export const LOGIN_SELECTORS = {
     primaryButton: 'button[data-testid="primaryButton"]',
     secondaryButton: 'button[data-testid="secondaryButton"]',
-    footerAction: '[data-testid="viewFooter"] [role="button"]',
+    footerAction:
+        '[data-testid="viewFooter"] [role="button"], [data-testid="viewFooter"] button, [data-testid="viewFooter"] a, #idA_PWD_SwitchToPassword, #idA_PWD_SwitchToCredPicker',
     signInTile: '[data-testid="tile"]',
+    passwordOptionOld: 'img[data-testid="accessibleImg"][src*="picker_verify_password"]',
     emailIconOld: 'img[data-testid="accessibleImg"][src*="picker_verify_email"]',
     passwordlessOptionOld: 'img[data-testid="accessibleImg"][src*="picker_remote_ngc"]',
     recoveryEmail: '[data-testid="proof-confirmation"]',
@@ -53,6 +55,14 @@ export const LOGIN_SELECTORS = {
     bingProfile: '#id_n',
     otpInput: 'div[data-testid="codeEntry"]'
 } as const
+
+export function isProofDestinationText(value: string): boolean {
+    const normalized = value.replace(/\s+/g, ' ').trim()
+    return (
+        /[\w.+*-]+@[\w.*-]+\.[a-z]{2,}/i.test(normalized) ||
+        /(?:\+?\d|[*xX])(?:[\d\s().*xX-]{4,})(?:\d|[*xX])/.test(normalized)
+    )
+}
 
 export class LoginStateDetector {
     constructor(
@@ -92,19 +102,25 @@ export class LoginStateDetector {
 
         const controls = await page.evaluate(selectors => {
             const visible: Record<string, boolean> = {}
-            let footerText = ''
-            for (const [name, selector] of Object.entries(selectors)) {
-                const element = document.querySelector<HTMLElement>(selector)
-                const style = element ? getComputedStyle(element) : null
-                visible[name] = Boolean(
-                    element &&
-                    style?.visibility !== 'hidden' &&
-                    style?.display !== 'none' &&
-                    element.getClientRects().length
+            const footerTexts: string[] = []
+            const isElementVisible = (element: HTMLElement): boolean => {
+                const style = getComputedStyle(element)
+                return Boolean(
+                    style.visibility !== 'hidden' && style.display !== 'none' && element.getClientRects().length
                 )
-                if (name === 'footerAction') footerText = element?.innerText ?? ''
             }
-            return { visible, footerText }
+            for (const [name, selector] of Object.entries(selectors)) {
+                const elements = Array.from(document.querySelectorAll<HTMLElement>(selector))
+                const visibleElements = elements.filter(isElementVisible)
+                visible[name] = visibleElements.length > 0
+                if (name === 'footerAction') {
+                    for (const el of visibleElements) {
+                        const text = (el.innerText || el.textContent || '').trim()
+                        if (text) footerTexts.push(text)
+                    }
+                }
+            }
+            return { visible, footerTexts }
         }, LOGIN_SELECTORS)
         const isLocked = controls.visible.accountLocked
         if (page.url() !== url.href) return 'PAGE_TRANSITION'
@@ -137,6 +153,7 @@ export class LoginStateDetector {
             [LOGIN_SELECTORS.passKeyVideo, 'PASSKEY_VIDEO'],
             [LOGIN_SELECTORS.passKeyError, 'PASSKEY_ERROR'],
             [LOGIN_SELECTORS.signInTile, 'SIGN_IN_METHOD_PICKER'],
+            [LOGIN_SELECTORS.passwordOptionOld, 'SIGN_IN_METHOD_PICKER'],
             [LOGIN_SELECTORS.passwordlessOptionOld, 'SIGN_IN_METHOD_PICKER'],
             [LOGIN_SELECTORS.emailIconOld, 'SIGN_IN_METHOD_PICKER'],
             [LOGIN_SELECTORS.passwordlessCheck, 'LOGIN_PASSWORDLESS'],
@@ -152,7 +169,6 @@ export class LoginStateDetector {
         )
         const results = stateChecks.map(([selector, state]) => (visibleBySelector.get(selector) ? state : null))
         const { identityBanner, primaryButton, passwordEntry, footerAction } = controls.visible
-        const footerActionText = controls.footerText
 
         if (page.url() !== url.href) return 'PAGE_TRANSITION'
 
@@ -163,15 +179,14 @@ export class LoginStateDetector {
             !passwordEntry &&
             !results.includes('2FA_TOTP') &&
             !results.includes('RECOVERY_EMAIL_INPUT') &&
-            !results.includes('EMAIL_VERIFICATION_INPUT')
+            !results.includes('EMAIL_VERIFICATION_INPUT') &&
+            !results.includes('SIGN_IN_METHOD_PICKER') &&
+            !results.includes('OTP_CODE_ENTRY')
         ) {
-            const normalizedFooterAction = footerActionText.replace(/\s+/g, ' ').trim()
-            // Detect email or masked phone proof destinations without relying on localized footer text
-            const footerTargetsSpecificProof =
-                /[\w.+*-]+@[\w.*-]+\.[a-z]{2,}/i.test(normalizedFooterAction) ||
-                /(?:\+?\d|[*xX])(?:[\d\s().*xX-]{4,})(?:\d|[*xX])/.test(normalizedFooterAction)
+            const hasNonProofFooterAction =
+                controls.footerTexts.length === 0 || controls.footerTexts.some(text => !isProofDestinationText(text))
 
-            if (footerAction && !footerTargetsSpecificProof && !this.passwordlessMethodSelected) {
+            if (footerAction && hasNonProofFooterAction && !this.passwordlessMethodSelected) {
                 results.push('FOOTER_ACTION')
             } else {
                 results.push('PASSWORDLESS_SEND_CODE')
@@ -203,9 +218,9 @@ export class LoginStateDetector {
             'KMSI_PROMPT',
             'LOGIN_PASSWORDLESS',
             'PASSWORD_INPUT',
-            'EMAIL_INPUT',
             'EMAIL_VERIFICATION_INPUT',
             'RECOVERY_EMAIL_INPUT',
+            'EMAIL_INPUT',
             'SIGN_IN_METHOD_PICKER',
             'OTP_CODE_ENTRY',
             'FOOTER_ACTION',

@@ -5,7 +5,11 @@ import { formatSearchQuery } from '../../shared/query/QueryContext'
 import { BaseActivity } from '../../shared/activities/BaseActivity'
 import { BonusTracker } from '../../shared/search/BonusTracker'
 import { SearchProgress } from '../../shared/search/SearchProgress'
-import { searchStagnantLimit, shouldCacheSearchCompletion } from '../../browser/search/BrowserSearch'
+import {
+    hasReachedMinimumSearchCap,
+    searchStagnantLimit,
+    shouldCacheSearchCompletion
+} from '../../browser/search/BrowserSearch'
 import { markSearchCompleted } from '../../../session/SessionStore'
 import { BingSearchApi } from './BingSearchApi'
 
@@ -24,7 +28,7 @@ export class ApiSearch extends BaseActivity {
         try {
             const missing = await this.searchProgress.getMissing(isMobile)
             const quotaAvailable = missing.available !== false
-            const stagnantLimit = searchStagnantLimit(quotaAvailable)
+            let stagnantLimit = searchStagnantLimit(quotaAvailable)
             if (quotaAvailable) {
                 this.bot.logger.info(
                     isMobile,
@@ -61,6 +65,8 @@ export class ApiSearch extends BaseActivity {
             let performed = 0
             let lastEarned: number | null = null
             let searchesSinceMeasurement = 0
+            let cumulativeGained = 0
+            let cooldownPauses = 0
 
             while (performed < MAX_SEARCHES) {
                 this.bot.signal.throwIfAborted()
@@ -150,6 +156,8 @@ export class ApiSearch extends BaseActivity {
 
                 if (searchProgress > 0) {
                     stagnant = 0
+                    cumulativeGained += searchProgress
+                    stagnantLimit = searchStagnantLimit(quotaAvailable, cumulativeGained)
                     this.bot.logger.success(
                         isMobile,
                         'SEARCH-BING',
@@ -187,6 +195,24 @@ export class ApiSearch extends BaseActivity {
                     break
                 }
 
+                if (cumulativeGained > 0 && stagnant > 0 && stagnant % 3 === 0 && cooldownPauses < 3) {
+                    const maxSearchDelayMs = this.bot.utils.randomDelay(
+                        this.bot.config.searchSettings.searchDelay.max,
+                        this.bot.config.searchSettings.searchDelay.max
+                    )
+                    if (maxSearchDelayMs > 0) {
+                        cooldownPauses++
+                        const cooldownPauseMs = this.bot.utils.randomNumber(65000, 95000)
+                        this.bot.logger.info(
+                            isMobile,
+                            'SEARCH-BING',
+                            `No credit for ${stagnant} checks after earning ${cumulativeGained} pts; pausing ${Math.round(cooldownPauseMs / 1000)}s for rate-limit recovery (${cooldownPauses}/3)`
+                        )
+                        await this.bot.utils.wait(cooldownPauseMs)
+                        continue
+                    }
+                }
+
                 await waitBeforeSearch(this.bot, isMobile)
             }
 
@@ -200,7 +226,7 @@ export class ApiSearch extends BaseActivity {
             const totalGained =
                 this.searchProgress.gained(missing, finalQuota) ??
                 (!quotaAvailable ? Math.max(0, Number(this.bot.userData.currentPoints ?? 0) - startBalance) : null)
-            if (quotaVerifiedComplete || (boundedCompleted && (totalGained ?? 0) > 0)) {
+            if (quotaVerifiedComplete || (boundedCompleted && hasReachedMinimumSearchCap(isMobile, totalGained))) {
                 const email = this.bot.currentAccountEmail
                 if (email && this.bot.config.sessionPath) {
                     const localDate = this.bot.utils.formatDate(Date.now(), this.bot.userData.timezone)

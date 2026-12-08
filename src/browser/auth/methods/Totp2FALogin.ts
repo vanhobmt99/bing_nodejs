@@ -1,11 +1,12 @@
 import type { Page } from 'patchright'
 import * as OTPAuth from 'otpauth'
+import { browserTimeout } from '../../BrowserTiming'
 import type { LoginContext } from '../LoginContext'
 import { canPromptForInput, getErrorMessage, promptInput } from './LoginUtils'
 
 export class TotpLogin {
     private readonly textInputSelector =
-        'form[name="OneTimeCodeViewForm"] input[type="text"], input#floatingLabelInput5'
+        'form[name="OneTimeCodeViewForm"] input[type="text"], input#floatingLabelInput5, input[id="otc-confirmation-input"], input[name="otc"]'
     private readonly secondairyInputSelector = 'input[id="otc-confirmation-input"], input[name="otc"]'
     private readonly submitButtonSelector = 'button[type="submit"]'
     private readonly maxManualSeconds = 60
@@ -15,8 +16,9 @@ export class TotpLogin {
 
     private async fillCode(page: Page, code: string): Promise<boolean> {
         try {
+            const waitTimeout = Math.min(browserTimeout(this.bot), 10000)
             const visibleInput = await page
-                .waitForSelector(this.textInputSelector, { state: 'visible', timeout: 500 })
+                .waitForSelector(this.textInputSelector, { state: 'visible', timeout: waitTimeout })
                 .catch(() => null)
 
             if (visibleInput) {

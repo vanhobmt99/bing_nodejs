@@ -1,5 +1,11 @@
 import { LoginSession } from './LoginSession'
-import { LoginStateDetector, LOGIN_SELECTORS, type LoginState, type LoginStateSnapshot } from './LoginStateDetector'
+import {
+    isProofDestinationText,
+    LoginStateDetector,
+    LOGIN_SELECTORS,
+    type LoginState,
+    type LoginStateSnapshot
+} from './LoginStateDetector'
 import { ghostClick } from '../GhostClick'
 import { browserTimeout } from '../BrowserTiming'
 import { URLs, REWARDS_BASE_URL } from '../../constants/urls'
@@ -27,6 +33,9 @@ type SignInMethodOption = {
 
 type SignInMethodType = 'PASSWORD' | 'AUTHENTICATOR' | 'EMAIL' | 'PASSKEY' | 'TOTP' | 'UNKNOWN'
 
+const PASSWORD_LABEL_PATTERN =
+    /\b(?:password|passwort|mot de passe|contraseña|contrasena|senha|parola|wachtwoord|hasło|haslo|heslo|jelszó|lösenord|losenord|adgangskode|passord|salasana|şifre|sifre)\b|mật khẩu|пароль|паролата|κωδικός|كلمة المرور|סיסמה|फ़ासवर्ड|पासवर्ड|รหัสผ่าน|密码|密碼|パスワード|비밀번호/iu
+
 export class Login {
     private lastDetectedState = ''
     emailLogin: EmailLogin
@@ -53,6 +62,7 @@ export class Login {
         let removeFidoRoute: (() => Promise<void>) | undefined
         try {
             suspendMediaBlocking(this.bot, page.context())
+            this.emailLogin.reset()
             this.capturedUnknownUrls.clear()
             this.signInMethodsLogged = false
             this.passwordlessMethodSelected = false
@@ -242,12 +252,12 @@ export class Login {
     private classifySignInMethod(option: SignInMethodOption): SignInMethodType {
         const signature = option.signature
 
-        // Sign in another way - classify method tiles from structural signatures, not translated labels
+        // Sign in another way - classify method tiles from structural signatures first
         if (signature.includes('m5.25 4h13.5a3.25') || signature.includes('picker_verify_email')) return 'EMAIL'
-        if (signature.includes('m11.78 10.22a.75')) return 'PASSWORD'
         // Known passkey/security-key SVG signature keeps it out of the Authenticator fallback
         if (/picker_fido|passkey|fido|m18 16\.66a3\.51/.test(signature)) return 'PASSKEY'
-        if (/phone[\s_-]*app[\s_-]*otp|\btotp\b/.test(signature)) return 'TOTP'
+        // Modern authenticator-code tiles expose the phone/monitor SVG rather than a proof-type attribute
+        if (/phone[\s_-]*app[\s_-]*otp|\btotp\b|m8\.25 9c\.97 0 1\.75\.78/.test(signature)) return 'TOTP'
         // Known Remote NGC/mobile-app SVG signature identifies Microsoft Authenticator language-independently
         if (
             /remote[\s_-]*ngc|picker_remote_ngc|phone[\s_-]*app[\s_-]*notification|push[\s_-]*notification|m15\.75 2c16\.99 2 18 3/.test(
@@ -256,8 +266,46 @@ export class Login {
         ) {
             return 'AUTHENTICATOR'
         }
+        if (
+            /m11\.78 10\.22a\.75|picker_verify_password|picker_password|data-value=password|\bpassword\b|m14\.5 2a5\.5|m12 2a4 4|m7 10v-3a5/.test(
+                signature
+            )
+        ) {
+            return 'PASSWORD'
+        }
+        if (!isProofDestinationText(option.label) && PASSWORD_LABEL_PATTERN.test(option.label)) {
+            return 'PASSWORD'
+        }
 
         return 'UNKNOWN'
+    }
+
+    private async clickPreferredFooterAction(page: Page): Promise<boolean> {
+        const actions = page.locator(`${this.selectors.footerAction}`)
+        const count = await actions.count().catch(() => 0)
+        let firstVisibleIndex = -1
+        for (let index = 0; index < count; index++) {
+            const item = actions.nth(index)
+            if (!(await item.isVisible().catch(() => false))) continue
+            if (firstVisibleIndex === -1) firstVisibleIndex = index
+            const text = (await item.innerText().catch(() => '')).trim()
+            if (!isProofDestinationText(text)) {
+                const selector = `${this.selectors.footerAction} >> nth=${index}`
+                if (await this.bot.browser.utils.click(page, selector)) return true
+                return ghostClick(page, item, browserTimeout(this.bot), this.bot.signal)
+                    .then(() => true)
+                    .catch(() => false)
+            }
+        }
+        if (firstVisibleIndex >= 0) {
+            const fallback = actions.nth(firstVisibleIndex)
+            const selector = `${this.selectors.footerAction} >> nth=${firstVisibleIndex}`
+            if (await this.bot.browser.utils.click(page, selector)) return true
+            return ghostClick(page, fallback, browserTimeout(this.bot), this.bot.signal)
+                .then(() => true)
+                .catch(() => false)
+        }
+        return this.bot.browser.utils.click(page, this.selectors.footerAction)
     }
 
     private async clickSignInMethodOption(page: Page, option: SignInMethodOption): Promise<boolean> {
@@ -371,7 +419,7 @@ export class Login {
             // Generic alternative-method footer - open the method picker before choosing a credential
             case 'FOOTER_ACTION': {
                 this.bot.logger.debug(this.bot.isMobile, 'LOGIN', 'Opening alternative sign-in methods')
-                const clicked = await this.bot.browser.utils.click(page, this.selectors.footerAction)
+                const clicked = await this.clickPreferredFooterAction(page)
                 if (!clicked) {
                     this.bot.logger.warn(this.bot.isMobile, 'LOGIN', 'Could not open alternative sign-in methods')
                     return false
@@ -393,26 +441,42 @@ export class Login {
                 return true
             }
 
-            // Sign in another way - prefer offered password, then Authenticator, then interactive email code
+            // Sign in another way - prefer offered password, then configured TOTP, then Authenticator, then interactive email code
             case 'SIGN_IN_METHOD_PICKER': {
                 const options = await this.getSignInMethodOptions(page)
                 this.logAvailableSignInMethods(options)
 
                 const methods = options.map(option => ({ option, type: this.classifySignInMethod(option) }))
                 const passwordOption = methods.find(method => method.type === 'PASSWORD')?.option
+                const totpOption = methods.find(method => method.type === 'TOTP')?.option
                 const authenticatorOption = methods.find(method => method.type === 'AUTHENTICATOR')?.option
                 const emailOption = methods.find(method => method.type === 'EMAIL')?.option
+                const passwordOptionOldFound = await this.checkSelector(page, this.selectors.passwordOptionOld)
 
-                if (account.password && passwordOption) {
+                if (account.password && (passwordOption || passwordOptionOldFound)) {
                     this.bot.logger.debug(this.bot.isMobile, 'LOGIN', 'Password sign-in is available; selecting it')
                     this.passwordlessMethodSelected = false
 
-                    if (!(await this.clickSignInMethodOption(page, passwordOption))) {
+                    const clicked = passwordOption
+                        ? await this.clickSignInMethodOption(page, passwordOption)
+                        : await this.bot.browser.utils.click(page, this.selectors.passwordOptionOld)
+                    if (!clicked) {
                         this.bot.logger.warn(this.bot.isMobile, 'LOGIN', 'Could not select password sign-in method')
                         return false
                     }
 
                     await this.waitForIdle(page, 'after password method selection')
+                    return true
+                }
+
+                if (account.totpSecret && totpOption) {
+                    this.bot.logger.info(this.bot.isMobile, 'LOGIN', 'Selecting authenticator verification code')
+                    this.passwordlessMethodSelected = false
+                    if (!(await this.clickSignInMethodOption(page, totpOption))) {
+                        this.bot.logger.warn(this.bot.isMobile, 'LOGIN', 'Could not select TOTP sign-in method')
+                        return false
+                    }
+                    await this.waitForIdle(page, 'after authenticator code selection')
                     return true
                 }
 
@@ -482,7 +546,7 @@ export class Login {
                     }
 
                     await this.waitForIdle(page, 'after email method selection')
-                    await this.codeLogin.handle(page)
+                    await this.codeLogin.handle(page, account.recoveryEmail)
                     return true
                 }
 
@@ -521,7 +585,7 @@ export class Login {
                     }
 
                     this.bot.logger.debug(this.bot.isMobile, 'LOGIN', 'Email verification input detected')
-                    await this.codeLogin.handle(page)
+                    await this.codeLogin.handle(page, account.recoveryEmail)
                     return true
                 }
 
@@ -587,7 +651,7 @@ export class Login {
 
                 if (canPromptForInput()) {
                     this.bot.logger.info(this.bot.isMobile, 'LOGIN', 'Falling back to interactive email verification')
-                    await this.codeLogin.handle(page)
+                    await this.codeLogin.handle(page, account.recoveryEmail)
                     return true
                 }
 

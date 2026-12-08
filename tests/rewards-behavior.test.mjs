@@ -591,3 +591,157 @@ test('search_completion records verified quota completion, skips zero-point unve
     const runLogContent = fs.readFileSync(path.join(managedCwd, 'diagnostics', 'runs', runLogs[0]), 'utf8')
     assert.match(runLogContent, /Completed all accounts/)
 })
+
+test('closeBrowserWithTimeout bounds hung browser.close calls and releases child stdio handles (#650)', async () => {
+    const { closeBrowserWithTimeout } = await import('../dist/browser/BrowserManager.js')
+
+    const makeStream = () => ({
+        destroyed: false,
+        unrefCalled: false,
+        destroy() {
+            this.destroyed = true
+        },
+        unref() {
+            this.unrefCalled = true
+        }
+    })
+    const stdin = makeStream()
+    const stdout = makeStream()
+    const stderr = makeStream()
+    const pipe3 = makeStream()
+    let childUnrefCalled = false
+    const fakeChild = {
+        pid: -1,
+        exitCode: 0,
+        killed: true,
+        stdin,
+        stdout,
+        stderr,
+        stdio: [stdin, stdout, stderr, pipe3],
+        unref() {
+            childUnrefCalled = true
+        }
+    }
+
+    const normalClosed = await closeBrowserWithTimeout({ close: async () => undefined }, fakeChild, 50)
+    assert.equal(normalClosed, true)
+    assert.equal(stdout.destroyed, false)
+
+    const hungClosed = await closeBrowserWithTimeout({ close: () => new Promise(() => {}) }, fakeChild, 30)
+    assert.equal(hungClosed, false)
+    assert.equal(stdin.destroyed, true)
+    assert.equal(stdout.destroyed, true)
+    assert.equal(stderr.destroyed, true)
+    assert.equal(pipe3.destroyed, true)
+    assert.equal(pipe3.unrefCalled, true)
+    assert.equal(childUnrefCalled, true)
+})
+
+test('LoginStateDetector and Login prioritize email verification, password, and TOTP over OTP (#651, #644, #619)', async () => {
+    const { LoginStateDetector } = await import('../dist/browser/auth/LoginStateDetector.js')
+    const { Login } = await import('../dist/browser/auth/Login.js')
+
+    const detector = new LoginStateDetector(
+        { signal: new AbortController().signal, utils: { wait: async () => {} } },
+        false
+    )
+
+    // Transition overlap: both #usernameEntry and #proof-confirmation-email-input visible -> EMAIL_VERIFICATION_INPUT wins
+    const overlappingPage = {
+        url: () => 'https://login.live.com/login.srf',
+        isClosed: () => false,
+        evaluate: async () => ({
+            visible: {
+                emailEntry: true,
+                emailVerificationInput: true
+            },
+            footerTexts: []
+        })
+    }
+    const overlapSnap = await detector.detect(overlappingPage)
+    assert.equal(overlapSnap.state, 'EMAIL_VERIFICATION_INPUT')
+
+    // Multi-link footer where link 1 is masked OTP proof and link 2 is "Use your password" -> FOOTER_ACTION wins
+    const multiFooterPage = {
+        url: () => 'https://login.live.com/login.srf',
+        isClosed: () => false,
+        evaluate: async () => ({
+            visible: {
+                identityBanner: true,
+                primaryButton: true,
+                footerAction: true
+            },
+            footerTexts: ['Send a code to u***@example.com', 'Usar tu contraseña']
+        })
+    }
+    const footerSnap = await detector.detect(multiFooterPage)
+    assert.equal(footerSnap.state, 'FOOTER_ACTION')
+
+    // Sign-in method classification: localized password, modern TOTP SVG, and email OTP precedence
+    const login = new Login({
+        isMobile: false,
+        signal: new AbortController().signal,
+        config: { globalTimeout: 5000, errorDiagnostics: false },
+        logger: { info() {}, warn() {}, debug() {}, error() {} },
+        utils: { wait: async () => {}, stringToMs: () => 5000 },
+        browser: { utils: { click: async () => true } }
+    })
+
+    assert.equal(
+        login.classifySignInMethod({
+            index: 0,
+            selector: 'tile >> nth=0',
+            label: 'Email a code to u***@example.com',
+            signature: 'd=m5.25 4h13.5a3.25'
+        }),
+        'EMAIL'
+    )
+    assert.equal(
+        login.classifySignInMethod({
+            index: 1,
+            selector: 'tile >> nth=1',
+            label: 'Usar tu contraseña',
+            signature: 'data-testid=tile'
+        }),
+        'PASSWORD'
+    )
+    assert.equal(
+        login.classifySignInMethod({
+            index: 2,
+            selector: 'tile >> nth=2',
+            label: '输入验证器代码',
+            signature: 'd=m8.25 9c.97 0 1.75.78 1.75 1.75v9.5'
+        }),
+        'TOTP'
+    )
+})
+
+test('isApiPunchCardClaimChild ignores RewardsApp urlreward tasks while matching claim steps (#636)', async () => {
+    const { isApiPunchCardClaimChild } = await import('../dist/rewards/api/actions/ApiPunchCards.js')
+
+    assert.equal(
+        isApiPunchCardClaimChild(
+            'WW_pcchild2_urlreward_Sunday_RewardsApp_weekly_Exclusive_Novw4_2026_punchcard',
+            'https://www.bing.com/search?q=bing&rnoreward=1'
+        ),
+        false
+    )
+    assert.equal(isApiPunchCardClaimChild('ENUS_pcchild1_urlreward_explore', 'https://www.bing.com/'), false)
+    assert.equal(isApiPunchCardClaimChild('ENUS_pcchild5_claim_monthly_bonus', 'https://rewards.bing.com/'), true)
+    assert.equal(isApiPunchCardClaimChild('ENUS_pcchild5_reward_punchcard', 'https://rewards.bing.com/'), true)
+    assert.equal(isApiPunchCardClaimChild('ENUS_pcchild5_step', 'https://rewards.bing.com/redeem/000800000000'), true)
+})
+
+test('unknown-quota partial search earnings promote stagnant limit and do not cache premature daily completion (#646)', async () => {
+    const { hasReachedMinimumSearchCap, searchStagnantLimit } =
+        await import('../dist/rewards/browser/search/BrowserSearch.js')
+
+    assert.equal(searchStagnantLimit(false, 0), 3)
+    assert.equal(searchStagnantLimit(false, 12), 10)
+    assert.equal(searchStagnantLimit(true, 0), 10)
+
+    assert.equal(hasReachedMinimumSearchCap(true, 15), false)
+    assert.equal(hasReachedMinimumSearchCap(true, 60), true)
+    assert.equal(hasReachedMinimumSearchCap(false, 45), false)
+    assert.equal(hasReachedMinimumSearchCap(false, 90), true)
+})

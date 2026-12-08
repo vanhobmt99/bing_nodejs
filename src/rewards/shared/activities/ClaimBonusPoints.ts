@@ -206,7 +206,10 @@ export class ClaimBonusPoints extends BaseActivity {
 
         const trigger = page
             .locator('main button, main [role="button"]')
-            .filter({ hasText: /ready to claim/i })
+            .filter({
+                hasText:
+                    /ready to claim|sẵn sàng (?:để )?nhận|nhận điểm thưởng|prêt à réclamer|listo para reclamar|pronto para resgatar|bereit zum einlösen|pronto da riscattare/iu
+            })
             .first()
         const visible = await trigger
             .waitFor({ state: 'visible', timeout: Math.min(browserTimeout(this.bot, 'optional'), 5000) })
@@ -266,7 +269,11 @@ export class ClaimBonusPoints extends BaseActivity {
                         }))
                         .catch(() => null)
                     if (!meta || meta.disabled) continue
-                    if (/^claim(?:\s+(?:all|points?|now))?$/i.test(meta.label)) {
+                    if (
+                        /^(?:claim(?:\s+(?:all|points?|now))?|nhận(?:\s+(?:tất cả|điểm|thưởng|ngay))?|réclamer|reclamar|resgatar|einlösen|riscatta)$/iu.test(
+                            meta.label
+                        )
+                    ) {
                         matches.push(button)
                     }
                 }

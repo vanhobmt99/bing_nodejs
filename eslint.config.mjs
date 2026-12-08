@@ -6,7 +6,7 @@ import tseslint from 'typescript-eslint'
 
 export default defineConfig(
     {
-        ignores: ['dist/**', 'node_modules/**', 'diagnostics/**', 'sessions/**']
+        ignores: ['dist/**', 'node_modules/**', 'diagnostics/**', 'sessions/**', '.dev/**', '.local-browsers/**']
     },
 
     {
@@ -15,6 +15,9 @@ export default defineConfig(
 
         languageOptions: {
             ecmaVersion: 2022,
+            parserOptions: {
+                tsconfigRootDir: import.meta.dirname
+            },
             globals: {
                 ...globals.node
             }

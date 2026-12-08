@@ -8,6 +8,11 @@ import type { ParentQuest, QuestChild } from '../../shared/parsers/RewardsPagePa
 import type { BasePromotion, RewardsState, PunchCard } from '../../types/RewardsState'
 import { observePunchCard } from '../../shared/PunchCardProgress'
 
+export function isApiPunchCardClaimChild(offerId: string, destinationUrl?: string): boolean {
+    if (/\/redeem(?:\/|\?|$)/i.test(destinationUrl ?? '')) return true
+    return /(?:^|[_-])(?:redeem|claim(?:reward)?|reward(?:claim)?)(?:$|[_-])/i.test(offerId)
+}
+
 export class ApiPunchCards extends BaseActivity {
     async runMobile(data: RewardsState): Promise<void> {
         try {
@@ -295,8 +300,7 @@ export class ApiPunchCards extends BaseActivity {
     }
 
     private isClaimChild(offerId: string, promotion?: BasePromotion): boolean {
-        if (/\/redeem\//.test((promotion?.destinationUrl ?? '').toLowerCase())) return true
-        return /(redeem|claim|(?<!url)reward)/i.test(offerId)
+        return isApiPunchCardClaimChild(offerId, promotion?.destinationUrl)
     }
 
     private getAttribute(promotion: BasePromotion, key: string): unknown {

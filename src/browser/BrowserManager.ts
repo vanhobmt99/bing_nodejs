@@ -1,3 +1,4 @@
+import { spawnSync, type ChildProcess } from 'node:child_process'
 import rebrowser, { type Browser, type BrowserContext } from 'patchright'
 import { BrowserFingerprintWithHeaders, FingerprintGenerator } from 'fingerprint-generator'
 
@@ -18,10 +19,112 @@ interface BrowserCreationResult {
     context: BrowserContext
 }
 
+export const BROWSER_CLOSE_TIMEOUT_MS = 10000
+
+interface PatchrightInternal {
+    _connection?: {
+        toImpl?: (client: unknown) => unknown
+    }
+}
+
+interface InternalBrowserObject {
+    options?: {
+        browserProcess?: {
+            process?: ChildProcess
+        }
+    }
+}
+
+export function resolveBrowserChildProcess(browser: Browser): ChildProcess | null {
+    try {
+        const impl = (rebrowser as unknown as PatchrightInternal)._connection?.toImpl?.(browser) as
+            InternalBrowserObject | undefined
+        return impl?.options?.browserProcess?.process ?? null
+    } catch {
+        return null
+    }
+}
+
+export function forceTerminateBrowserProcess(
+    child: ChildProcess | null,
+    platform: NodeJS.Platform = process.platform
+): void {
+    if (!child) return
+    const pid = child.pid
+    if (typeof pid === 'number' && pid > 0 && child.exitCode === null && !child.killed) {
+        try {
+            if (platform === 'win32') {
+                spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], {
+                    stdio: 'ignore',
+                    windowsHide: true,
+                    timeout: 5000
+                })
+            } else {
+                try {
+                    process.kill(-pid, 'SIGKILL')
+                } catch {
+                    process.kill(pid, 'SIGKILL')
+                }
+            }
+        } catch {
+            // Process may have exited between the status check and kill signal
+        }
+    }
+
+    const streams = new Set<unknown>([child.stdin, child.stdout, child.stderr, ...(child.stdio ?? [])])
+    for (const stream of streams) {
+        if (!stream || typeof stream !== 'object') continue
+        const handle = stream as { destroy?: () => void; unref?: () => void }
+        try {
+            handle.destroy?.()
+        } catch {
+            // Ignore already-closed stdio handles
+        }
+        try {
+            handle.unref?.()
+        } catch {
+            // Ignore handles without unref support
+        }
+    }
+    try {
+        child.unref?.()
+    } catch {
+        // Ignore
+    }
+}
+
+export async function closeBrowserWithTimeout(
+    browser: Pick<Browser, 'close'>,
+    child: ChildProcess | null,
+    timeoutMs = BROWSER_CLOSE_TIMEOUT_MS,
+    platform: NodeJS.Platform = process.platform
+): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+        const closed = await Promise.race([
+            browser.close().then(
+                () => true,
+                () => true
+            ),
+            new Promise<boolean>(resolve => {
+                timer = setTimeout(() => resolve(false), timeoutMs)
+                timer.unref()
+            })
+        ])
+        if (!closed) {
+            forceTerminateBrowserProcess(child, platform)
+        }
+        return closed
+    } finally {
+        if (timer) clearTimeout(timer)
+    }
+}
+
 class BrowserManager {
     private readonly bot: BotContext
     private readonly fingerprintGenerator = new FingerprintGenerator()
     private rootBrowser: Browser | null = null
+    private rootBrowserProcess: ChildProcess | null = null
     private rootAccountEmail = ''
     readonly userAgentManager: UserAgentManager
 
@@ -66,6 +169,7 @@ class BrowserManager {
                     args: [...runtime.args, ...browserLocaleArgs(this.bot.accountLocale)]
                 })
                 this.rootBrowser = browser
+                this.rootBrowserProcess = resolveBrowserChildProcess(browser)
                 this.rootAccountEmail = account.email
 
                 const version = browser.version()
@@ -77,8 +181,11 @@ class BrowserManager {
                     `Detected bundled engine "${version}" | isRealEdge=${isRealEdge} | browser and app Chrome versions follow this engine`
                 )
             } catch (error) {
-                await browser?.close().catch(() => undefined)
+                if (browser) {
+                    await closeBrowserWithTimeout(browser, resolveBrowserChildProcess(browser))
+                }
                 this.rootBrowser = null
+                this.rootBrowserProcess = null
                 this.rootAccountEmail = ''
                 const errorMessage = error instanceof Error ? error.message : String(error)
                 this.bot.logger.error(this.bot.isMobile, 'BROWSER', `Browser launch failed: ${errorMessage}`)
@@ -237,12 +344,22 @@ class BrowserManager {
 
     async closeBrowserProcess(): Promise<void> {
         const browser = this.rootBrowser
+        const child = this.rootBrowserProcess
         this.rootBrowser = null
+        this.rootBrowserProcess = null
         this.rootAccountEmail = ''
         if (!browser) return
 
-        await browser.close().catch(() => undefined)
-        this.bot.logger.debug(this.bot.isMobile, 'CLOSE-BROWSER', 'Chromium process closed')
+        const closed = await closeBrowserWithTimeout(browser, child)
+        if (closed) {
+            this.bot.logger.debug(this.bot.isMobile, 'CLOSE-BROWSER', 'Chromium process closed')
+        } else {
+            this.bot.logger.warn(
+                this.bot.isMobile,
+                'CLOSE-BROWSER',
+                `Chromium close timed out after ${Math.round(BROWSER_CLOSE_TIMEOUT_MS / 1000)}s; force-released browser handles`
+            )
+        }
     }
 
     private async generateFingerprint(isMobile: boolean): Promise<BrowserFingerprintWithHeaders> {
