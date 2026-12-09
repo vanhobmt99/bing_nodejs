@@ -745,3 +745,61 @@ test('unknown-quota partial search earnings promote stagnant limit and do not ca
     assert.equal(hasReachedMinimumSearchCap(false, 45), false)
     assert.equal(hasReachedMinimumSearchCap(false, 90), true)
 })
+
+test('a rendered card hash accepts the Bing offer id reported for that click', async () => {
+    const { createRequire } = await import('node:module')
+    const { reportBelongsToOffer } = createRequire(import.meta.url)('../dist/rewards/shared/OfferVerifier.js')
+
+    assert.equal(reportBelongsToOffer('card:abc123', 'ENUS_quote_of_the_day'), true)
+    assert.equal(reportBelongsToOffer('QuoteOffer', 'QuoteOffer_activation'), true)
+    assert.equal(reportBelongsToOffer('QuoteOffer', 'OtherOffer'), false)
+})
+
+test('level-up buttons fill missing streak readings and leave flight streaks unchanged', async () => {
+    const { createRequire } = await import('node:module')
+    const require = createRequire(import.meta.url)
+    const { mergeLevelUpStreaks, streaksFromLevelUpHtml } = require('../dist/rewards/shared/parsers/LevelUpStreaks.js')
+    const RewardsPageParser = require('../dist/rewards/shared/parsers/RewardsPageParser.js').default
+    const html = `<section id="levelup">
+        <button type="button">Level up activities</button>
+        <button type="button" aria-label="About Level up activities"></button>
+        <button type="button">Complete the Daily Set for 7 days in a row</button>
+        <button type="button" aria-valuenow="4" aria-valuemax="7">Search with Bing for 7 days in a row</button>
+        <button type="button">Check in to Bing app for 7 days in a row <span>2/7</span></button>
+        <button type="button">Search with Bing for 7 days in a row Completed</button>
+        <button type="button">Set Bing as your default search engine for 14 days In progress</button>
+        <button type="button">Get XBOX Game Pass Ultimate</button>
+    </section>`
+
+    const streaks = streaksFromLevelUpHtml(html)
+    assert.deepEqual(streaks.map(streak => streak.partner).sort(), ['bing', 'bingapp', 'dailyset'])
+    const daily = streaks.find(streak => streak.partner === 'dailyset')
+    assert.equal(daily.isCurrentDayCompleted, false)
+    assert.equal(daily.totalDays, 0)
+    const app = streaks.find(streak => streak.partner === 'bingapp')
+    assert.equal(app.completedDays, 2)
+    assert.equal(app.totalDays, 7)
+    const search = streaks.find(streak => streak.partner === 'bing')
+    assert.equal(search.completedDays, 4)
+    assert.equal(search.totalDays, 7)
+    assert.equal(search.isCurrentDayCompleted, false)
+    const completedSearch = streaksFromLevelUpHtml(
+        '<section id="levelup"><button>Search with Bing for 7 days in a row Completed</button></section>'
+    )
+    assert.equal(completedSearch[0].isCurrentDayCompleted, true)
+    assert.equal(completedSearch[0].partner, 'bing')
+
+    const flightSearch = { ...search, completedDays: 6, totalDays: 7, isCurrentDayCompleted: true }
+    const merged = mergeLevelUpStreaks([flightSearch], html)
+    assert.equal(merged.find(streak => streak.partner === 'bing').completedDays, 6)
+    assert.equal(merged.find(streak => streak.partner === 'bing').isCurrentDayCompleted, true)
+    assert.equal(merged.find(streak => streak.partner === 'dailyset').partner, 'dailyset')
+
+    const parser = new RewardsPageParser({
+        logger: { event() {}, warn() {}, debug() {}, error() {} },
+        isMobile: false,
+        currentAccountEmail: null
+    })
+    const snapshot = parser.snapshotPage(html)
+    assert.deepEqual(snapshot.streaks.map(streak => streak.partner).sort(), ['bing', 'bingapp', 'dailyset'])
+})

@@ -7,6 +7,7 @@ import { ActionMetadata } from './ActionMetadata'
 import { mergeAccountInfo, normalizeAccountInfo } from './NormalizeRewards'
 import type { AccountInfo } from '../../types/RewardsState'
 import { observePunchCard } from '../PunchCardProgress'
+import { mergeLevelUpStreaks } from './LevelUpStreaks'
 
 export interface ParsedOffer {
     offerId: string
@@ -126,7 +127,20 @@ export default class RewardsPageParser {
         const searchQuota = this.parseSearchQuota(combined)
         const streakProtection = this.parseStreakProtection(combined)
         const account = this.parseAccountData(combined)
-        const streaks = this.parseStreaks(combined, searchQuota)
+        const parsedStreaks = this.parseStreaks(combined, searchQuota)
+        const streaks = mergeLevelUpStreaks(parsedStreaks, html)
+        const levelUpStreaks = streaks.filter(
+            streak => !parsedStreaks.some(parsed => parsed.partner === streak.partner)
+        )
+        if (levelUpStreaks.length) {
+            this.bot.logger.debug(
+                this.bot.isMobile,
+                'REACT-PARSE',
+                `Level-up DOM streaks | ${levelUpStreaks
+                    .map(streak => `${streak.partner}:${streak.completedDays}/${streak.totalDays}`)
+                    .join(', ')}`
+            )
+        }
         const accountEmail = this.bot.currentAccountEmail
         this.bot.observeStreaks?.(streaks)
 

@@ -1,7 +1,9 @@
 import type { Page } from 'patchright'
 import { readRewardCards } from './RewardCardParser'
 
-export const EARN_TASK_SECTIONS = '#dailyset, #exploreonbing, #quests, #moreactivities'
+// #levelup is expanded so its streak buttons are in the DOM. Those buttons are not earn links:
+// Game Pass and "set Bing as default" must not be clicked as activities.
+export const EARN_TASK_SECTIONS = '#dailyset, #exploreonbing, #quests, #moreactivities, #levelup'
 export const DAILY_SET_LINKS = '#dailyset a[href], #dailyset [role="link"][href]'
 export const MORE_ACTIVITIES_LINKS =
     '#exploreonbing a[href], #exploreonbing [role="link"][href], #moreactivities a[href], #moreactivities [role="link"][href]'
@@ -27,10 +29,14 @@ export async function readEarnPage(page: Page) {
             .filter(value => /^\d[\d\s.,]*$/.test(value))
             .map(value => Number(value.replace(/[^0-9]/g, '')))
         const streakResetText =
-            [...document.querySelectorAll('#streaks span.text-metadata')]
+            [
+                ...document.querySelectorAll(
+                    '#streaks span.text-metadata, #levelup p, #levelup span, #snapshot p, #snapshot span'
+                )
+            ]
                 .filter(visible)
                 .map(element => text(element.textContent))
-                .find(value => /reset/i.test(value)) ?? null
+                .find(value => value.length <= 120 && /reset/i.test(value)) ?? null
         return { balance: balances.length === 1 ? balances[0]! : null, streakResetText }
     })
     return { cards, ...account }

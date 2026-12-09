@@ -17,7 +17,7 @@ import {
     rewardUrlIdentity,
     type RenderedRewardCard
 } from '../parsers/RewardCardParser'
-import type { OfferReading } from '../../shared/OfferVerifier'
+import { reportBelongsToOffer, type OfferReading } from '../../shared/OfferVerifier'
 
 const FLYOUT_REWARD_LINKS = '#bingRewards a[href]'
 const DASHBOARD_REWARD_LINKS =
@@ -553,7 +553,9 @@ export class BrowserRewardNavigator {
         let closePopupWait: (() => void) | undefined
         let crashPopupWait: (() => void) | undefined
         let report: Promise<BrowserClickResult['activityReport']> | undefined
-        let reportTimeout: ReturnType<typeof setTimeout> | undefined
+        const syntheticOffer = Boolean(offerId?.startsWith('card:'))
+        const syntheticReports: { page: Page; result: Promise<BrowserClickResult['activityReport']> }[] = []
+        const reportTimers: ReturnType<typeof setTimeout>[] = []
         let nextActionTimeout: ReturnType<typeof setTimeout> | undefined
         const nextActionReports: Promise<void>[] = []
         const observeNextAction = (request: Request): void => {
@@ -581,40 +583,51 @@ export class BrowserRewardNavigator {
                 // Ignore
             }
         }
+        const readReport = (request: Request, reportedId: string): Promise<BrowserClickResult['activityReport']> =>
+            Promise.race([
+                (async () => {
+                    const response = await request.response()
+                    if (!response?.ok()) return null
+                    const body = await response.json()
+                    const result = {
+                        offerId: reportedId,
+                        accepted: body.ErrorDetail?.ErrorCode === 0,
+                        offerComplete: body.OfferComplete === true,
+                        earnedCredits: pointValue(body.EarnedCredits)
+                    }
+                    this.bot.logger.debug(
+                        this.bot.isMobile,
+                        'REWARD-REPORT',
+                        `Activity report received | offerId=${reportedId} | accepted=${result.accepted}` +
+                            ` | complete=${result.offerComplete} | points=${result.earnedCredits ?? 'unknown'}`
+                    )
+                    return result
+                })().catch(() => null),
+                new Promise<null>(resolve => {
+                    reportTimers.push(setTimeout(() => resolve(null), timeout()))
+                })
+            ])
         const observeReport = (request: Request): void => {
-            if (report || request.method() !== 'POST') return
+            if (request.method() !== 'POST') return
             try {
                 const url = new URL(request.url())
                 if (url.origin !== URLs.bing.origin || !url.pathname.toLowerCase().endsWith('/reportactivity')) return
                 const reportedId = request.postDataJSON()?.OfferId
-                if (
-                    typeof reportedId !== 'string' ||
-                    reportedId.replace(/_activation(?=_|$)/i, '') !== offerId?.replace(/_activation(?=_|$)/i, '')
-                )
+                if (typeof reportedId !== 'string' || !offerId) return
+                let requestPage: Page | null = null
+                try {
+                    requestPage = request.frame()?.page() ?? null
+                } catch {
+                    requestPage = null
+                }
+                // Quote-style cards have no Rewards offer id. Keep the Bing report from the page this click opened.
+                if (syntheticOffer) {
+                    if (!requestPage) return
+                    syntheticReports.push({ page: requestPage, result: readReport(request, reportedId) })
                     return
-                report = Promise.race([
-                    (async () => {
-                        const response = await request.response()
-                        if (!response?.ok()) return null
-                        const body = await response.json()
-                        const result = {
-                            offerId: reportedId,
-                            accepted: body.ErrorDetail?.ErrorCode === 0,
-                            offerComplete: body.OfferComplete === true,
-                            earnedCredits: pointValue(body.EarnedCredits)
-                        }
-                        this.bot.logger.debug(
-                            this.bot.isMobile,
-                            'REWARD-REPORT',
-                            `Activity report received | offerId=${reportedId} | accepted=${result.accepted}` +
-                                ` | complete=${result.offerComplete} | points=${result.earnedCredits ?? 'unknown'}`
-                        )
-                        return result
-                    })().catch(() => null),
-                    new Promise<null>(resolve => {
-                        reportTimeout = setTimeout(() => resolve(null), timeout())
-                    })
-                ])
+                }
+                if (report || !reportBelongsToOffer(offerId, reportedId)) return
+                report = readReport(request, reportedId)
             } catch {
                 // Ignore
             }
@@ -664,9 +677,10 @@ export class BrowserRewardNavigator {
             }
             await destinationPage.waitForLoadState('domcontentloaded', { timeout: timeout() }).catch(() => undefined)
             await this.bot.browser.utils.dismissMessages(destinationPage).catch(() => undefined)
-            await this.bot.utils.wait(1500)
             if (isBrowserPageCrashed(destinationPage)) throw new Error('Reward destination page crashed')
-            const activityReport = report ? await report : undefined
+            const activityReport = syntheticOffer
+                ? await this.waitForSyntheticReport(destinationPage, syntheticReports, timeout('optional'))
+                : await this.waitForKnownReport(report)
             if (nextActionReports.length) {
                 await Promise.race([
                     Promise.allSettled(nextActionReports),
@@ -686,7 +700,7 @@ export class BrowserRewardNavigator {
             page.off('popup', observePopup)
             context.off('request', observeNextAction)
             if (offerId) context.off('request', observeReport)
-            if (reportTimeout) clearTimeout(reportTimeout)
+            for (const timer of reportTimers) clearTimeout(timer)
             if (nextActionTimeout) clearTimeout(nextActionTimeout)
             if (popupTimeout) clearTimeout(popupTimeout)
             if (cancelPopupWait) signal.removeEventListener('abort', cancelPopupWait)
@@ -694,6 +708,38 @@ export class BrowserRewardNavigator {
             if (crashPopupWait) page.off('crash', crashPopupWait)
             signal.removeEventListener('abort', closeOnAbort)
         }
+    }
+
+    private async waitForKnownReport(
+        report: Promise<BrowserClickResult['activityReport']> | undefined
+    ): Promise<BrowserClickResult['activityReport']> {
+        await this.bot.utils.wait(1500)
+        return report ? await report : undefined
+    }
+
+    private async waitForSyntheticReport(
+        destinationPage: Page,
+        reports: { page: Page; result: Promise<BrowserClickResult['activityReport']> }[],
+        timeoutMs: number
+    ): Promise<BrowserClickResult['activityReport']> {
+        const deadline = Date.now() + timeoutMs
+        while (Date.now() < deadline) {
+            this.bot.signal.throwIfAborted()
+            const relevant = reports.filter(item => item.page === destinationPage)
+            if (relevant.length) {
+                const resolved = await Promise.race([
+                    Promise.all(relevant.map(item => item.result)),
+                    this.bot.utils.wait(Math.max(1, deadline - Date.now())).then(() => null)
+                ])
+                const report = resolved?.find(
+                    item => item && item.accepted && (item.offerComplete || (item.earnedCredits ?? 0) > 0)
+                )
+                if (report) return report
+            }
+            if (Date.now() >= deadline) break
+            await this.bot.utils.wait(Math.min(200, Math.max(1, deadline - Date.now())))
+        }
+        return undefined
     }
 
     private parseUrl(raw: string): URL | null {

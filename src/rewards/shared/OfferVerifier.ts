@@ -18,6 +18,13 @@ export interface OfferReport {
     earnedCredits: number | null
 }
 
+/** A rendered card with no Rewards offer id is stored as `card:<hash>`. Bing reports its own id. */
+export function reportBelongsToOffer(storedOfferId: string, reportedOfferId: string): boolean {
+    if (storedOfferId.startsWith('card:')) return true
+    const normalize = (value: string) => value.replace(/_activation(?=_|$)/i, '')
+    return normalize(reportedOfferId) === normalize(storedOfferId)
+}
+
 export function offerReading(offer?: BasePromotion | null): OfferReading | undefined {
     if (!offer) return undefined
     const progress = promotionProgress(offer)
@@ -47,7 +54,7 @@ export class OfferVerifier {
     }
 
     async verify(fallback: ActivityResult, report?: OfferReport): Promise<ActivityResult> {
-        if (report?.offerId && report.offerId !== this.offerId) report = undefined
+        if (report?.offerId && !reportBelongsToOffer(this.offerId, report.offerId)) report = undefined
         let gained = report?.accepted ? pointValue(report.earnedCredits) : null
         let complete = report?.accepted === true && report.offerComplete
         for (let check = 1; check <= 3; check++) {

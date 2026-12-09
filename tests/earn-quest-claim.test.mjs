@@ -14,6 +14,7 @@ const { BrowserRewardNavigator } = require('../dist/rewards/browser/actions/Brow
 const { BrowserPunchCards } = require('../dist/rewards/browser/actions/BrowserPunchCards.js')
 const { BrowserUrlReward } = require('../dist/rewards/browser/actions/BrowserUrlReward.js')
 const { BrowserEarnTasks } = require('../dist/rewards/browser/BrowserEarnTasks.js')
+const { readEarnPage } = require('../dist/rewards/browser/parsers/EarnPageParser.js')
 const { ClaimBonusPoints } = require('../dist/rewards/shared/activities/ClaimBonusPoints.js')
 const { ServerActions } = require('../dist/rewards/shared/http/ServerActions.js')
 const RewardsPageParser = require('../dist/rewards/shared/parsers/RewardsPageParser.js').default
@@ -424,6 +425,39 @@ test('ServerActions.bootstrap accepts /earn without #dailyset and BrowserEarnTas
             'Seeded daily set promotions must be preserved when /earn renders no #dailyset section'
         )
         assert.equal(state.dashboard.morePromotions.length, 1)
+    } finally {
+        await context.close()
+    }
+})
+
+test('readEarnPage reads a level-up reset sentence and does not collect level-up buttons as earn cards', async () => {
+    const context = await browser.newContext()
+    try {
+        const page = await context.newPage()
+        await page.setContent(`<!doctype html><html><body>
+            <header><button aria-expanded="true"><p>1200</p></button></header>
+            <main>
+                <section id="levelup">
+                    <button type="button">Level up activities</button>
+                    <p>Daily set streak resets at midnight</p>
+                    <button type="button">Complete the Daily Set for 7 days in a row</button>
+                    <button type="button">Get XBOX Game Pass Ultimate</button>
+                </section>
+                <section id="moreactivities">
+                    <a href="https://www.bing.com/search?q=Quote">
+                        <h3>Quote</h3>
+                        <div class="rounded-cornerCircular"><p class="text-metadata">+5</p></div>
+                    </a>
+                </section>
+            </main>
+        </body></html>`)
+        const rendered = await readEarnPage(page)
+        assert.equal(rendered.streakResetText, 'Daily set streak resets at midnight')
+        assert.equal(rendered.balance, 1200)
+        assert.deepEqual(
+            rendered.cards.map(card => card.title),
+            ['Quote']
+        )
     } finally {
         await context.close()
     }

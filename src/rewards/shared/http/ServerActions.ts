@@ -53,7 +53,7 @@ export class ServerActions {
             this.bot.nextActions = await this.discovery.resolve(page, sources)
 
             const dashboardRendered =
-                /<section\b[^>]*\bid=["'](?:dailyset|quests|moreactivities|streaks|exploreonbing)["']/i.test(
+                /<section\b[^>]*\bid=["'](?:dailyset|quests|moreactivities|streaks|exploreonbing|levelup)["']/i.test(
                     sources.join('\n')
                 )
             if (!dashboardRendered) {
@@ -110,9 +110,10 @@ export class ServerActions {
             this.bot.logger.debug(this.bot.isMobile, 'BOOTSTRAP', 'Dismissed welcome dialog')
 
             await page
-                .waitForSelector('section#dailyset, section#quests, section#moreactivities, section#streaks', {
-                    timeout: 15000
-                })
+                .waitForSelector(
+                    'section#dailyset, section#quests, section#moreactivities, section#streaks, section#levelup',
+                    { timeout: 15000 }
+                )
                 .catch(() => undefined)
         } catch (error) {
             this.bot.logger.warn(
