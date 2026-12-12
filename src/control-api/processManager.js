@@ -1,4 +1,4 @@
-import { loadRunHistory, saveRunHistory } from './history.js'
+import { appendRunHistory, historyVersion, loadRunHistory, queueRunHistory } from './history.js'
 import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
@@ -30,7 +30,7 @@ const ACCOUNT_ENV_RE =
     /^ACCOUNT_[1-9][0-9]*_(?:EMAIL|PASSWORD|TOTP_SECRET|RECOVERY_EMAIL|GEO_LOCALE|LANG_CODE|PROXY_(?:URL|PORT|USERNAME|PASSWORD|HTTP|AXIOS)|SAVE_FINGERPRINT_(?:MOBILE|DESKTOP))$/
 
 export class ProcessManager extends EventEmitter {
-    /** @param {{ command: string, cwd: string, args?: string[], sessionCommand?: { command: string, args: string[] } | null, stopTimeoutMs?: number, logBufferSize?: number, historySize?: number, name?: string, version?: string }} options */
+    /** @param {{ command: string, cwd: string, args?: string[], sessionCommand?: { command: string, args: string[] } | null, stopTimeoutMs?: number, logBufferSize?: number, historySize?: number, inheritStdin?: boolean, name?: string, version?: string }} options */
     constructor({
         command,
         args = [],
@@ -39,6 +39,7 @@ export class ProcessManager extends EventEmitter {
         stopTimeoutMs = 15000,
         logBufferSize = 2000,
         historySize = 20,
+        inheritStdin = false,
         name = 'microsoft-rewards-script',
         version = '0.0.0'
     }) {
@@ -52,6 +53,7 @@ export class ProcessManager extends EventEmitter {
         this.stopTimeoutMs = stopTimeoutMs
         this.logBufferSize = logBufferSize
         this.historySize = historySize
+        this.inheritStdin = inheritStdin
         this.name = name
         this.version = version
 
@@ -74,7 +76,11 @@ export class ProcessManager extends EventEmitter {
             }
         )
         this.historyPath = path.join(cwd, 'config', 'run-history.json')
-        this.history = loadRunHistory(this.historyPath, historySize, message => this._controllerLog('warn', message))
+        this.history = []
+        this.historyVersion = null
+        this.pendingHistory = []
+        this.historyWriteFailed = false
+        this._refreshHistory(true)
 
         this._stdoutBuf = ''
         this._stderrBuf = ''
@@ -168,7 +174,7 @@ export class ProcessManager extends EventEmitter {
             child = spawn(command, args, {
                 cwd: this.cwd,
                 env,
-                stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+                stdio: [this.inheritStdin && !sessionJob ? 'inherit' : 'ignore', 'pipe', 'pipe', 'ipc'],
                 detached: !IS_WIN, // own process group on POSIX so we can signal the whole tree
                 windowsHide: true
             })
@@ -377,8 +383,27 @@ export class ProcessManager extends EventEmitter {
         return { errors, accountErrors, count: errors.length }
     }
 
+    _refreshHistory(recover = false) {
+        try {
+            const version = historyVersion(this.historyPath)
+            if (version !== this.historyVersion) {
+                const warn = message => this._controllerLog('warn', message)
+                this.historyVersion = version
+                const saved = recover
+                    ? appendRunHistory(this.historyPath, [], this.historySize, warn)
+                    : loadRunHistory(this.historyPath, this.historySize, warn)
+                this.history = saved
+                const ids = new Set(saved.map(entry => entry.runId))
+                this.pendingHistory = this.pendingHistory.filter(entry => !ids.has(entry.runId))
+            }
+        } catch {
+            this._controllerLog('warn', 'Could not read saved run history. Showing cached summaries.')
+        }
+    }
+
     getHistory() {
-        return this.history
+        this._refreshHistory()
+        return [...this.pendingHistory, ...this.history].slice(0, this.historySize)
     }
 
     note(level, message) {
@@ -665,23 +690,37 @@ export class ProcessManager extends EventEmitter {
             `Run ${status} (${label}).`
         )
 
-        this.history.unshift({
+        this.pendingHistory.unshift({
             runId: this.runId,
             startedAt: this.startedAt,
             endedAt,
             exit: this.lastExit,
             run: summarizeRunState(this.runState)
         })
-        if (this.history.length > this.historySize) this.history.pop()
+        if (this.pendingHistory.length > this.historySize) this.pendingHistory.pop()
 
         this.child = null
         this.pid = null
         this.state = 'idle'
 
+        this.historyVersion = null
+        this.historyWriteFailed = false
         try {
-            saveRunHistory(this.historyPath, this.history)
+            this.history = appendRunHistory(this.historyPath, this.pendingHistory, this.historySize, message =>
+                this._controllerLog('warn', message)
+            )
+            this.pendingHistory = []
         } catch {
-            this._controllerLog('warn', 'Could not persist run history.')
+            try {
+                queueRunHistory(this.historyPath, this.pendingHistory[0])
+                this._controllerLog('warn', 'Could not update run history. Saved a pending summary for recovery.')
+            } catch {
+                this.historyWriteFailed = true
+                this._controllerLog(
+                    'error',
+                    'Could not save run history or recovery file. Check disk space and permissions.'
+                )
+            }
         }
         this._emitStatus('exit')
         this.emit('exit', { ...this.lastExit })

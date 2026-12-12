@@ -1,3 +1,4 @@
+import { acquireSessionLock } from '../lib/sessionDatabase.cjs'
 import {
     getDirname,
     getProjectRoot,
@@ -103,9 +104,10 @@ if (!exists) {
     process.exit(0)
 }
 
-const db = openSessionDb(dbPath, { readonly: command === 'list' })
-
+const release = command === 'list' ? null : acquireSessionLock(dbPath)
+let db
 try {
+    db = openSessionDb(dbPath, { readonly: command === 'list' })
     const rows = listSessionRows(db)
 
     if (command === 'list') {
@@ -131,5 +133,6 @@ try {
         process.exitCode = 0
     }
 } finally {
-    closeSessionDb(db)
+    if (db) closeSessionDb(db)
+    release?.()
 }

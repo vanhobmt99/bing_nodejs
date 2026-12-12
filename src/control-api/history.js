@@ -1,6 +1,27 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { writeJsonAtomic } from '../../scripts/lib/projectFiles.cjs'
+
+export function historyVersion(file) {
+    const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false })
+    return stat ? `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}` : 'missing'
+}
+
+export function queueRunHistory(file, entry) {
+    const dir = `${file}.pending`
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    writeJsonAtomic(path.join(dir, `${entry.runId}.json`), [entry], { backup: false })
+}
+
+function pendingFiles(file) {
+    const dir = `${file}.pending`
+    if (!fs.existsSync(dir)) return []
+    return fs
+        .readdirSync(dir, { withFileTypes: true })
+        .filter(item => item.isFile() && /^[a-f0-9-]{36}\.json$/i.test(item.name))
+        .map(item => path.join(dir, item.name))
+}
 
 export function loadRunHistory(file, limit, onWarning) {
     try {
@@ -17,14 +38,54 @@ export function loadRunHistory(file, limit, onWarning) {
             onWarning('Some saved run summaries were invalid; showing the remaining history.')
         return valid.slice(0, limit)
     } catch (error) {
-        if (error?.code !== 'ENOENT') onWarning('Could not read saved run history; new runs will still be tracked.')
-        return []
+        if (error?.code === 'ENOENT') return []
+        throw error
     }
 }
 
-export function saveRunHistory(file, history) {
+export function appendRunHistory(file, entries, limit, onWarning) {
+    if (!entries.length && !pendingFiles(file).length) return loadRunHistory(file, limit, onWarning)
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
-    writeJsonAtomic(file, history, { backup: false })
+    // Serialize the read/modify/write across CLI and API processes. SQLite releases
+    // the lock even on process death. All summaries stay in the atomic JSON file.
+    const lock = new DatabaseSync(`${file}.lock`)
+    try {
+        lock.exec('PRAGMA busy_timeout = 1000; BEGIN IMMEDIATE')
+        const saved = loadRunHistory(file, limit, onWarning)
+        const recovered = []
+        const imported = []
+        for (const pending of pendingFiles(file)) {
+            try {
+                const [entry] = loadRunHistory(pending, 1, onWarning)
+                if (!entry || path.basename(pending) !== `${entry.runId}.json`) throw new Error('Invalid summary')
+                recovered.push(entry)
+                imported.push(pending)
+            } catch {
+                onWarning('Could not recover a pending run summary. The file was preserved.')
+            }
+        }
+        const seen = new Set()
+        const history = [...entries, ...recovered, ...saved]
+            .filter(entry => {
+                if (!entry.runId) return true
+                if (seen.has(entry.runId)) return false
+                seen.add(entry.runId)
+                return true
+            })
+            .sort((a, b) => String(b.endedAt ?? '').localeCompare(String(a.endedAt ?? '')))
+        const retained = history.slice(0, limit)
+        if (entries.length || imported.length) writeJsonAtomic(file, retained, { backup: false })
+        for (const pending of imported) {
+            try {
+                fs.unlinkSync(pending)
+            } catch {
+                onWarning('Could not clean up a recovered run summary.')
+            }
+        }
+        return retained
+    } finally {
+        lock.close()
+    }
 }
 
 export function toHistoryRecord(entry) {

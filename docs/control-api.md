@@ -252,6 +252,7 @@ Send a JSON object. An empty body is `{}`; unknown run-control fields return 400
 
 - Slot numbers are the `ACCOUNT_N_*` numbers, including gaps.
 - Use `accountIndex` or `excludedAccountIndexes` in one request.
+- Repeated email addresses in the selected slots cause HTTP 400, ignoring case. The child checks for a competing session-directory job before opening a browser. An accepted start can therefore finish with an error. Session deletion returns HTTP 409 with `RUN_ACTIVE` if a different process owns that directory.
 - Override values accept strings, numbers or booleans; null is ignored.
 - Arbitrary process environment keys are rejected.
 - Restart validates replacement options before stopping the current run.
@@ -684,7 +685,7 @@ level period, separately from today's search quotas and the spendable points bal
 - API Search Report summaries can include `apiReport`; successful transport can earn zero.
 - `/accounts` exposes `lastPointsBySource` and `lastCompletion`; older records may return null.
 - Historical `totalCollected` is null if any retained result is unknown; `verifiedCollected` is the known subtotal.
-- Completed summaries persist in `config/run-history.json`; live state/log buffers reset on API restart.
+- Completed summaries persist in `config/run-history.json`. The API checks file metadata on history and metrics reads and reloads changed summaries, including those from `npm run start:tracked`. Both writers use `API_RUN_HISTORY` and serialize updates via `config/run-history.json.lock`. If a write fails, pending files in `config/run-history.json.pending/` allow recovery on startup or the next save. Live state and log buffers reset on API restart.
 - Session-generation jobs retain their progress in history and do not contribute to rewards statistics.
 
 Run-level `completion` aggregates account statuses and activity categories; `detailsKnown` indicates whether full account details are present.

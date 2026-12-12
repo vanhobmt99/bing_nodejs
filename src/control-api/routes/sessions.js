@@ -19,11 +19,6 @@ export function createSessionRoutes({ projectRoot, pm, allowEnvOverrides = false
             const effectiveEnv = pm.validateOverrides(overrides)
             const selection = resolveAccountSelection(body, effectiveEnv)
             if (!selection.accounts.length) throw requestError('No accounts configured for session regeneration.')
-            if (
-                new Set(selection.accounts.map(account => account.email.toLowerCase())).size !==
-                selection.accounts.length
-            )
-                throw requestError('Selected account slots must have distinct email addresses.')
             configuredSessionPath(projectRoot)
             try {
                 const info = pm.startSessions({
@@ -83,7 +78,13 @@ export function createSessionRoutes({ projectRoot, pm, allowEnvOverrides = false
             }
 
             const sessionPath = configuredSessionPath(projectRoot)
-            const result = deleteStoredSessions(projectRoot, sessionPath, email)
+            let result
+            try {
+                result = deleteStoredSessions(projectRoot, sessionPath, email)
+            } catch (error) {
+                if (error.code === 'RUN_ACTIVE') return sendJson(res, 409, { error: error.message, code: error.code })
+                throw error
+            }
             if (!result.found) {
                 return sendJson(res, 404, {
                     error: `No stored sessions found for ${email}.`,

@@ -46,10 +46,12 @@ echo   BAT DAU CHAY TOOL (CO LUU LICH SU VA LOG)
 echo ========================================================
 echo.
 call npm run start:tracked
+set "runExit=%ERRORLEVEL%"
 
 echo.
 echo ========================================================
 echo   Tool da chay xong. Nhan phim bat ky de thoat.
 echo ========================================================
 pause
+exit /b %runExit%
 

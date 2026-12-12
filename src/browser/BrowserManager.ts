@@ -123,6 +123,9 @@ class BrowserManager {
     private rootBrowser: Browser | null = null
     private rootBrowserProcess: ChildProcess | null = null
     private rootAccountEmail = ''
+    get activeBrowserCount(): number {
+        return this.rootBrowser?.isConnected() ? 1 : 0
+    }
     readonly userAgentManager: UserAgentManager
 
     constructor(bot: BotContext) {
@@ -168,6 +171,7 @@ class BrowserManager {
                 this.rootBrowser = browser
                 this.rootBrowserProcess = resolveBrowserChildProcess(browser)
                 this.rootAccountEmail = account.email
+                this.bot.logger.info(this.bot.isMobile, 'BROWSER-RESOURCES', `pid=${process.pid} | browsers=1`)
 
                 const version = browser.version()
                 const isRealEdge = /^Edg(A)?\//i.test(version)
@@ -223,7 +227,13 @@ class BrowserManager {
             // Desktop and mobile authentication must remain independent. Copying desktop
             // cookies over a verified mobile session can leave searches signed in but uncredited.
 
-            if (restoredStorageState && session) {
+            if (!fresh && session?.expiredCookiesRemoved && !session.storageState?.cookies.length) {
+                this.bot.logger.warn(
+                    this.bot.isMobile,
+                    'SESSION',
+                    'Saved session has no usable cookies after expiry cleanup. Sign-in may be required.'
+                )
+            } else if (restoredStorageState && session) {
                 const ageMinutes = Math.max(0, Math.floor((Date.now() - session.updatedAt) / 60000))
                 this.bot.logger.debug(
                     this.bot.isMobile,
@@ -348,6 +358,11 @@ class BrowserManager {
         if (!browser) return
 
         const closed = await closeBrowserWithTimeout(browser, child)
+        this.bot.logger.info(
+            this.bot.isMobile,
+            'BROWSER-RESOURCES',
+            `pid=${process.pid} | browsers=${this.activeBrowserCount}`
+        )
         if (closed) {
             this.bot.logger.debug(this.bot.isMobile, 'CLOSE-BROWSER', 'Chromium process closed')
         } else {

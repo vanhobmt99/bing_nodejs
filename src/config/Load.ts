@@ -4,7 +4,7 @@ import { loadAccountSettings } from '../../scripts/lib/env.js'
 
 import type { Account } from '../core/Account'
 import type { Config } from './Config'
-import { validateAccounts } from './Validator'
+import { validateAccounts, type ConfigValidationOptions } from './Validator'
 import { resolveConfigOverrides } from './ConfigEnvOverrides'
 import { logSystemMessage } from '../logging/LogEvent'
 
@@ -25,7 +25,7 @@ export function loadAccounts(): Account[] {
     return validateAccounts(accounts)
 }
 
-export function loadConfig(): Config {
+export function loadConfig(options: ConfigValidationOptions = {}): Config {
     try {
         if (configCache) {
             return configCache
@@ -42,7 +42,7 @@ export function loadConfig(): Config {
 
         const unverifiedConfig = JSON.parse(config)
         ensureEnvLoaded()
-        const configData = resolveConfigOverrides(unverifiedConfig)
+        const configData = resolveConfigOverrides(unverifiedConfig, process.env, options)
 
         configCache = configData
 

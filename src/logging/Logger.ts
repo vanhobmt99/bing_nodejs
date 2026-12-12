@@ -126,7 +126,9 @@ export class Logger {
             writeConsoleLog(level, cleanMsg, logColor)
         }
 
-        if (!webhookAllowed || level === 'debug') return
+        // Periodic process samples belong in local logs, not notification queues.
+        if (!webhookAllowed || level === 'debug' || title === 'ACCOUNT-RESOURCES' || title === 'BROWSER-RESOURCES')
+            return
 
         const hasWebhook = Boolean(
             (config.webhook.discord?.enabled && config.webhook.discord.url) ||

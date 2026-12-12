@@ -28,7 +28,7 @@ Root configuration includes `package.json`, the npm lockfile, TypeScript/ESLint/
 ## Rewards Execution Flow
 
 1. `src/index.ts` validates the Node version and loads configuration. `src/core/createBot.ts` selects `BrowserRewardsBot` or `ApiRewardsBot` from `rewardsMode`.
-2. `BotRunner` delegates initialization and execution to `RunCoordinator`. Accounts come from numbered environment entries. With multiple clusters, the primary process distributes account chunks to workers and gathers results.
+2. `BotRunner` delegates initialization and execution to `RunCoordinator`. Accounts come from numbered environment entries. The primary process uses `src/config/Preflight.ts` to reserve the session directory and check storage. With multiple clusters it distributes account chunks to workers and receives one result per account via IPC. A worker failure only synthesizes failures for missing results.
 3. `AccountRunner` resets per-account state, establishes desktop sign-in, creates the selected workflow, loads dashboard data, resolves locale, and runs enabled work. Its cleanup closes account sessions.
 4. The mode workflow decides which desktop/mobile sessions and tasks are needed. Browser mode retains pages for browser work. API mode closes sign-in browsers and continues using saved cookies through HTTP clients.
 5. Activities, search managers, app tasks, and final accounting emit results. Run coordination aggregates account outcomes and notifications. Process lifecycle handlers propagate cancellation, close browsers, flush diagnostics/notifications, and close the session store.
@@ -91,7 +91,7 @@ Point accounting distinguishes observed balances, verified credit, activity conf
 
 `npm run check:api` separately checks Control API JavaScript without emitting files. Existing tests use Node's test runner and import a mix of generated runtime modules and source script helpers. Build before running tests that depend on `dist`.
 
-CI in [.github/workflows/validate.yml](.github/workflows/validate.yml) installs locked dependencies on Node 24 and runs build, API checks, the monitoring suite, lint, and formatting. The local aggregate is `npm run check`.
+CI in [.github/workflows/validate.yml](.github/workflows/validate.yml) installs locked dependencies on Node 24 and runs build, API checks, rewards, tracked CLI, Docker stdin and monitoring tests, lint, and formatting. The local aggregate is `npm run check`. CI also installs headless Chromium and runs the separate `npm run test:browser` fixtures.
 
 ## Common Change Locations
 

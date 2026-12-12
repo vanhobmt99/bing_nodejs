@@ -678,9 +678,11 @@ export class BrowserRewardNavigator {
             await destinationPage.waitForLoadState('domcontentloaded', { timeout: timeout() }).catch(() => undefined)
             await this.bot.browser.utils.dismissMessages(destinationPage).catch(() => undefined)
             if (isBrowserPageCrashed(destinationPage)) throw new Error('Reward destination page crashed')
+            // The request listener can assign report while the destination settles.
+            if (!syntheticOffer) await this.bot.utils.wait(1500)
             const activityReport = syntheticOffer
                 ? await this.waitForSyntheticReport(destinationPage, syntheticReports, timeout('optional'))
-                : await this.waitForKnownReport(report)
+                : await report
             if (nextActionReports.length) {
                 await Promise.race([
                     Promise.allSettled(nextActionReports),
@@ -708,13 +710,6 @@ export class BrowserRewardNavigator {
             if (crashPopupWait) page.off('crash', crashPopupWait)
             signal.removeEventListener('abort', closeOnAbort)
         }
-    }
-
-    private async waitForKnownReport(
-        report: Promise<BrowserClickResult['activityReport']> | undefined
-    ): Promise<BrowserClickResult['activityReport']> {
-        await this.bot.utils.wait(1500)
-        return report ? await report : undefined
     }
 
     private async waitForSyntheticReport(

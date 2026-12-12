@@ -42,3 +42,7 @@ jobs:
                   npm run test:monitoring --if-present
                   npm run lint --if-present
                   npm run format:check --if-present
+            - name: Run browser fixtures
+              run: |
+                  npm run install:browser -- --only-shell --with-deps
+                  npm run test:browser

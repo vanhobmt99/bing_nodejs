@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { exitWithUsage, getDirname, getProjectRoot, log } from '../lib/commandUtils.js'
+import { exitWithUsage, getDirname, getProjectRoot, loadEnvFile, log } from '../lib/commandUtils.js'
 import { formatLogLine, writeConsoleLog } from '../lib/logging.cjs'
 
 const MAX_RETAINED_RUN_LOGS = 14
@@ -107,10 +107,15 @@ async function main() {
     const runsDir = path.join(cwd, 'diagnostics', 'runs')
     const runLog = createRunLogWriter(runsDir)
 
+    const settings = { API_RUN_HISTORY: process.env.API_RUN_HISTORY }
+    if (settings.API_RUN_HISTORY === undefined && cwd === process.cwd()) loadEnvFile(cwd, settings)
+    const historySize = Number(settings.API_RUN_HISTORY)
     const manager = new ProcessManager({
         command: process.execPath,
         args: [entryScript],
         cwd,
+        inheritStdin: true,
+        historySize: Number.isSafeInteger(historySize) && historySize > 0 ? historySize : undefined,
         name: pkg.name,
         version: pkg.version
     })
@@ -154,7 +159,7 @@ async function main() {
             status === 'completed' ? 'INFO' : 'WARN',
             `Tracked run finished (${status}) | history=${historyRel} | log=${logRel}`
         )
-        process.exitCode = lastExit?.code === 0 ? 0 : (lastExit?.code ?? 1)
+        process.exitCode = lastExit?.executionComplete && !manager.historyWriteFailed ? 0 : lastExit?.code || 1
     } finally {
         process.off('SIGINT', handleSignal)
         process.off('SIGTERM', handleSignal)

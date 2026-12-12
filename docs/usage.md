@@ -125,6 +125,7 @@ ACCOUNT_2_EMAIL=another@example.com
 - Repeat with `ACCOUNT_3_*`, `ACCOUNT_4_*`, etc.
 - Gaps in slot numbers are allowed.
 - Accounts are selected in slot order; `clusters` controls concurrency.
+- Selected email addresses must be unique after trimming and ignoring case. Only one job can use a session directory at a time.
 - Keep `.env` and saved sessions private.
 
 ### Account options
@@ -279,6 +280,7 @@ Defaults below come from the built-in configuration. Environment columns work in
 | `accountDelay`              | `1min–3min`   | Gap between sequential accounts.                          | `CONFIG_ACCOUNT_DELAY_MIN` / `CONFIG_ACCOUNT_DELAY_MAX` |
 | `taskDelay`                 | `15sec–30sec` | Gap between individual reward tasks.                      | `CONFIG_TASK_DELAY_MIN` / `CONFIG_TASK_DELAY_MAX`       |
 | `globalTimeout`             | `"30sec"`     | Browser actions and account-data request budget.          | `CONFIG_GLOBAL_TIMEOUT`                                 |
+| `accountTimeout`            | `"2h"`        | Per-account rewards timeout. Zero disables it.            | `CONFIG_ACCOUNT_TIMEOUT`                                |
 | `ensureStreakProtection`    | `true`        | Enable available streak protection.                       | `CONFIG_ENSURE_STREAK_PROTECTION`                       |
 | `autoClaimPunchcardRewards` | `false`       | Claim completed punchcard rewards automatically.          | `CONFIG_AUTO_CLAIM_PUNCHCARD_REWARDS`                   |
 | `continueOnBotWarning`      | `false`       | Allow continuing after an explicit Microsoft bot warning. | `CONFIG_CONTINUE_ON_BOT_WARNING`                        |
@@ -547,8 +549,10 @@ node dist/config/ConfigEnvOverrides.js list --format env
 | `npm run build`                                               | Compile and copy runtime assets.                             |
 | `npm run pre-build`                                           | Install lockfile dependencies and matching Chromium.         |
 | `npm run create-docker`                                       | Build the Docker image.                                      |
-| `npm run check`                                               | Build, API type checks, lint and formatting.                 |
+| `npm run check`                                               | Build, API checks, non-browser tests, lint and formatting.   |
+| `npm run test:browser`                                        | Run local fixtures after building and installing Chromium.   |
 | `npm run check:api`                                           | Type-check the API JavaScript.                               |
+| `npm run check:config`                                        | Check config, accounts and storage after building.           |
 | `npm run lint` / `npm run lint:fix`                           | Check/fix code style.                                        |
 | `npm run format:check` / `npm run format`                     | Check/apply formatting.                                      |
 

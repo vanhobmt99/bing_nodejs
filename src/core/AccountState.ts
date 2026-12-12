@@ -109,4 +109,8 @@ export class AccountState {
         this.issues.set(reason, reason)
         this.controller.abort(new AccountDeferredError(reason))
     }
+
+    timeout(milliseconds: number): void {
+        this.controller.abort(new Error(`Account timeout after ${milliseconds}ms`))
+    }
 }

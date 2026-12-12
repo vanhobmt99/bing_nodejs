@@ -36,6 +36,7 @@
     },
     "searchOnBingLocalQueries": false,
     "globalTimeout": "30sec",
+    "accountTimeout": "2h",
     "searchSettings": {
         "maxSearchOnBingAttempts": 3,
         "scrollRandomResults": false,

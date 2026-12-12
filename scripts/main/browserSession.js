@@ -1,4 +1,5 @@
 import { buildBrowserProxy } from '../lib/proxy.cjs'
+import { acquireSessionLock } from '../lib/sessionDatabase.cjs'
 import BROWSER_ARGS from '../lib/browser-args.json' with { type: 'json' }
 /* global window */
 
@@ -111,6 +112,8 @@ async function main() {
         process.exit(1)
     }
 
+    // The interactive browser stays open after main() returns.
+    process.once('exit', acquireSessionLock(dbPath))
     const db = openSessionDb(dbPath, { readonly: true })
 
     let session = null

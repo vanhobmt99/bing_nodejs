@@ -32,9 +32,29 @@ export class AccountRunner {
         this.bot.attemptedPunchcardChildren.clear()
         this.bot.rewards.reset()
 
+        const milliseconds = this.bot.config.accountTimeout
+            ? this.bot.utils.parseDuration(this.bot.config.accountTimeout)
+            : 0
+        let closing: Promise<void> | undefined
+        let deadline: NodeJS.Timeout | undefined
+        if (milliseconds > 0) {
+            deadline = setTimeout(() => {
+                if (this.bot.signal.aborted) return
+                this.bot.accountState.timeout(milliseconds)
+                this.bot.logger.warn(
+                    'main',
+                    'ACCOUNT-TIMEOUT',
+                    `Account timeout after ${milliseconds}ms. Closing browser.`
+                )
+                closing = this.bot.sessions.manager.closeBrowserProcess().catch(() => {
+                    this.bot.logger.warn('main', 'ACCOUNT-TIMEOUT', 'Could not close the browser on timeout')
+                })
+            }, milliseconds)
+        }
         try {
-            return await executionContext.run({ isMobile: false, account }, async () => {
+            const result = await executionContext.run({ isMobile: false, account }, async () => {
                 await this.bot.sessions.signIn(account, false, this.bot.config.experimental.edgeBrowsing)
+                this.bot.signal.throwIfAborted()
                 this.bot.logger.debug(
                     'main',
                     'FLOW',
@@ -84,8 +104,11 @@ export class AccountRunner {
 
                 return await workflow.run(account, data)
             })
+            this.bot.signal.throwIfAborted()
+            return result
         } catch (error) {
             const reason = this.bot.accountState.signal.reason
+            if (closing) throw reason
             if (!(reason instanceof AccountDeferredError)) throw error
             return {
                 initialPoints: this.bot.userData.initialPoints,
@@ -94,6 +117,8 @@ export class AccountRunner {
                 deferredReason: reason.reason
             }
         } finally {
+            clearTimeout(deadline)
+            await closing
             await this.bot.sessions.closeAll()
         }
     }

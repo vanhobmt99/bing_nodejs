@@ -14,6 +14,8 @@ export function logRunResult(
     interrupted = false
 ): void {
     const completion = summarizeRunCompletion(stats)
+    const counts = completion.accounts
+    const unverified = stats.filter(stat => stat.pointsKnown === false).length
     const pointsKnown = stats.length === expectedAccounts && stats.every(stat => stat.pointsKnown !== false)
     const pointsGained = stats.reduce((sum, stat) => sum + stat.collectedPoints, 0)
     const initialPoints = stats.reduce((sum, stat) => sum + stat.initialPoints, 0)
@@ -29,7 +31,9 @@ export function logRunResult(
         'main',
         'RUN-END',
         `${status === 'interrupted' ? 'Run interrupted' : 'Completed all accounts'} | accountsProcessed=${stats.length} | pointsGained=${pointsKnown ? pointsGained : 'unknown'}` +
-            ` | previousBalance=${initialPoints} | currentBalance=${currentBalance} | runtimeMinutes=${runtimeMinutes} | status=${status}`,
+            ` | previousBalance=${initialPoints} | currentBalance=${currentBalance} | runtimeMinutes=${runtimeMinutes} | status=${status}` +
+            ` | completed=${counts.completed} | partial=${counts.partial} | failed=${counts.failed} | skipped=${counts.skipped}` +
+            ` | cancelled=${counts.cancelled} | missing=${Math.max(0, expectedAccounts - stats.length)} | unverifiedPoints=${unverified}`,
         {
             kind: 'run',
             status,

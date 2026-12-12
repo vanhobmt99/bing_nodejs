@@ -137,7 +137,9 @@ function readTtyLine(
 
         rl.once('close', () => cleanup(null))
         signal?.addEventListener('abort', onAbort, { once: true })
-        rl.question(question, answer => cleanup(answer))
+        // Tracked CLI output is line-buffered even when stdin is a terminal.
+        const prompt = output === process.stdout && !process.stdout.isTTY ? `${question}\n` : question
+        rl.question(prompt, answer => cleanup(answer))
     })
 }
 

@@ -13,6 +13,22 @@ function getSessionDbPath(projectRoot, sessionPath) {
     return { dbPath: found ?? candidates[0], exists: Boolean(found), candidates }
 }
 
+// Reserve a separate SQLite file so the job's own workers can still share sessions.db.
+function acquireSessionLock(dbPath) {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 })
+    const lock = new DatabaseSync(`${dbPath}.lock`)
+    try {
+        lock.exec('PRAGMA busy_timeout = 0; BEGIN IMMEDIATE')
+        return () => lock.close()
+    } catch (error) {
+        lock.close()
+        if (error.errcode === 5 || error.errcode === 6) {
+            throw Object.assign(new Error('Another job is using this session directory.'), { code: 'RUN_ACTIVE' })
+        }
+        throw error
+    }
+}
+
 function openSessionDb(dbPath, { readonly = false } = {}) {
     const db = new DatabaseSync(dbPath, { readOnly: readonly })
     db.exec('PRAGMA busy_timeout = 5000')
@@ -80,4 +96,11 @@ function clearSessionRows(db, email) {
     return Number(info.changes)
 }
 
-module.exports = { getSessionDbPath, openSessionDb, ensureSessionSchema, closeSessionDb, clearSessionRows }
+module.exports = {
+    getSessionDbPath,
+    acquireSessionLock,
+    openSessionDb,
+    ensureSessionSchema,
+    closeSessionDb,
+    clearSessionRows
+}

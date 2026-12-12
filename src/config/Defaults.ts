@@ -29,6 +29,7 @@ export const defaultConfig: Config = {
     activities: { urlReward: true, searchOnBing: true },
     searchOnBingLocalQueries: false,
     globalTimeout: '45sec',
+    accountTimeout: '2h',
     searchSettings: {
         scrollRandomResults: true,
         clickRandomResults: true,

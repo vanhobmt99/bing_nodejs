@@ -1,4 +1,5 @@
 import { buildBrowserProxy } from '../lib/proxy.cjs'
+import { acquireSessionLock } from '../lib/sessionDatabase.cjs'
 import BROWSER_ARGS from '../lib/browser-args.json' with { type: 'json' }
 /* global window */
 
@@ -411,8 +412,13 @@ async function main() {
         log('INFO', 'experimental.blockMedia=true is deferred so authentication images and media remain available')
     }
 
-    for (const platform of platforms) {
-        await runPlatform({ account, config, dbPath, platform, fresh })
+    const release = acquireSessionLock(dbPath)
+    try {
+        for (const platform of platforms) {
+            await runPlatform({ account, config, dbPath, platform, fresh })
+        }
+    } finally {
+        release()
     }
 
     log('SUCCESS', `Manual login completed for ${account.email}`)

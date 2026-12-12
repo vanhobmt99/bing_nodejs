@@ -110,8 +110,11 @@ function progress(control: LevelUpControl): {
     const forDays = /\bfor\s+(\d+)\s+days\b/i.exec(source)
     if (total === null && forDays) total = Number(forDays[1])
     let today: boolean | null = null
-    if (/\bin progress\b/i.test(source)) today = false
-    if (/\b(?:completed|done|claimed|checked in)\b/i.test(source)) today = true
+    const status = /\b(?:completed|done|claimed|checked in)\b/i
+    if (/\bnot (?:yet )?(?:completed|done|claimed|checked in)\b/i.test(source)) today = false
+    else if (/\b(?:completed|done|claimed|checked in) today\b/i.test(source)) today = true
+    else if (/\bin progress\b/i.test(source)) today = false
+    else if (!fraction && status.test(source)) today = true
     return { completed, total, today }
 }
 

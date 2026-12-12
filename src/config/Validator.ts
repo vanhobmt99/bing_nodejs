@@ -153,6 +153,7 @@ const ConfigSchema = z.strictObject({
         .default(defaultConfig.activities),
     searchOnBingLocalQueries: z.boolean(),
     globalTimeout: DurationValue.refine(value => (durationToMs(value) ?? 0) > 0, 'Timeout must be greater than zero'),
+    accountTimeout: DurationValue,
     searchSettings: z.strictObject({
         scrollRandomResults: z.boolean(),
         clickRandomResults: z.boolean(),
@@ -206,7 +207,7 @@ const AccountProxySchema = z
     })
 
 const AccountSchema = z.strictObject({
-    email: z.string(),
+    email: z.string().trim().min(1),
     password: z.string(),
     totpSecret: z.string().optional(),
     recoveryEmail: z.string(),
@@ -318,7 +319,20 @@ export function validateConfig(data: unknown, { onWarning = logConfigWarning }: 
 
 export function validateAccounts(data: unknown): Account[] {
     const result = z.array(AccountSchema).safeParse(data)
-    if (result.success) return result.data
+    if (result.success) {
+        const seen = new Map<string, number>()
+        for (const [index, account] of result.data.entries()) {
+            const key = account.email.toLowerCase()
+            const previous = seen.get(key)
+            if (previous !== undefined) {
+                throw new Error(
+                    `Duplicate account at positions ${previous + 1} and ${index + 1}. Check ACCOUNT_N_EMAIL.`
+                )
+            }
+            seen.set(key, index)
+        }
+        return result.data
+    }
 
     for (const issue of result.error.issues) {
         const path = issue.path.join('.') || '<root>'

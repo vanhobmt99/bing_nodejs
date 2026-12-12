@@ -1,5 +1,6 @@
 import {
     getSessionDbPath,
+    acquireSessionLock,
     openSessionDb,
     closeSessionDb,
     clearSessionRows
@@ -59,8 +60,10 @@ export function deleteStoredSessions(projectRoot, sessionPath, email) {
     const { dbPath, exists } = getSessionDbPath(projectRoot, sessionPath)
     if (!exists) return { found: false, removed: 0, email, platforms: [] }
 
-    const db = openSessionDb(dbPath)
+    const release = acquireSessionLock(dbPath)
+    let db
     try {
+        db = openSessionDb(dbPath)
         const matches = db
             .prepare('SELECT email, platform FROM sessions WHERE LOWER(email) = LOWER(?) ORDER BY platform')
             .all(email)
@@ -76,6 +79,7 @@ export function deleteStoredSessions(projectRoot, sessionPath, email) {
             platforms: [...new Set(matches.map(row => row.platform))]
         }
     } finally {
-        closeSessionDb(db, { checkpoint: true })
+        if (db) closeSessionDb(db, { checkpoint: true })
+        release()
     }
 }

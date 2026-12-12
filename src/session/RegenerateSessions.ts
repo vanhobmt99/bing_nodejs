@@ -1,6 +1,7 @@
 import { createBot } from '../core/createBot'
 import { loadAccounts, loadConfig } from '../config/Load'
 import { checkNodeVersion } from '../config/Validator'
+import { beginSessionJob } from '../config/Preflight'
 import { flushRunResources, installProcessLifecycle } from '../core/ProcessLifecycle'
 import { logSystemMessage } from '../logging/LogEvent'
 import { resolveSessionOptions } from './SessionGeneration'
@@ -28,13 +29,19 @@ async function main(): Promise<void> {
     const options = parseSessionGenerationArgs(process.argv.slice(2))
     const bot = createBot(loadConfig())
     installProcessLifecycle(bot.context)
+    const accounts = loadAccounts()
+    const release = beginSessionJob(bot.context.config)
     try {
-        const result = await new SessionGenerator(bot.context).run(loadAccounts(), options)
+        const result = await new SessionGenerator(bot.context).run(accounts, options)
         process.exitCode = result.failed ? 1 : 0
     } finally {
-        await bot.context.sessions.closeAll()
-        await flushRunResources()
-        if (process.connected) process.disconnect()
+        try {
+            await bot.context.sessions.closeAll()
+            await flushRunResources()
+        } finally {
+            release()
+            if (process.connected) process.disconnect()
+        }
     }
 }
 

@@ -123,6 +123,13 @@ export function buildExcludedAccountsEnv(excludedAccountIndexes, sourceEnv = pro
 }
 
 export function resolveAccountSelection(body, sourceEnv = process.env) {
+    const selection = selectAccounts(body, sourceEnv)
+    if (new Set(selection.accounts.map(account => account.email.toLowerCase())).size !== selection.accounts.length)
+        throw requestError('Selected account slots must have distinct email addresses.')
+    return selection
+}
+
+function selectAccounts(body, sourceEnv) {
     if (body.accountIndex != null && body.excludedAccountIndexes != null) {
         throw requestError('`accountIndex` and `excludedAccountIndexes` cannot be used together.')
     }

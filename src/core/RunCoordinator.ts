@@ -152,11 +152,14 @@ export class RunCoordinator {
 
             const worker = cluster.fork()
             if (worker.process.pid) assigned.set(worker.process.pid, chunk)
-            worker.send?.({ chunk, runStartTime })
-
-            worker.on('message', (msg: { __ipcLog?: IpcLog; __stats?: AccountStats[] }) => {
-                if (msg.__stats) {
-                    allAccountStats.push(...msg.__stats)
+            worker.on('message', (msg: { __ipcLog?: IpcLog; __accountResult?: AccountStats }) => {
+                const result = msg.__accountResult
+                if (
+                    result &&
+                    chunk.some(account => account.email === result.email) &&
+                    !allAccountStats.some(stat => stat.email === result.email)
+                ) {
+                    allAccountStats.push(result)
                 }
 
                 const log = msg.__ipcLog
@@ -167,6 +170,7 @@ export class RunCoordinator {
                     void sendNotifications(webhook, content, level, color)
                 }
             })
+            worker.send({ chunk, runStartTime })
         }
 
         await completion
@@ -187,13 +191,7 @@ export class RunCoordinator {
             )
 
             try {
-                const stats = await this.runTasks(chunk, runStartTime ?? runStartTimeFromMaster ?? Date.now())
-
-                if (process.send) {
-                    await new Promise<void>((resolve, reject) =>
-                        process.send!({ __stats: stats }, error => (error ? reject(error) : resolve()))
-                    )
-                }
+                await this.runTasks(chunk, runStartTime ?? runStartTimeFromMaster ?? Date.now())
 
                 await flushRunResources()
                 process.exit(this.bot.cancellation.signal.aborted ? 143 : 0)
@@ -210,7 +208,7 @@ export class RunCoordinator {
         })
     }
 
-    private async runTasks(accounts: Account[], runStartTime: number): Promise<AccountStats[]> {
+    private async runTasks(accounts: Account[], runStartTime: number): Promise<void> {
         const accountStats: AccountStats[] = []
 
         for (const [accountIndex, account] of accounts.entries()) {
@@ -225,6 +223,19 @@ export class RunCoordinator {
             this.bot.userData.timezone = ''
             this.bot.userData.timezoneOffset = ''
             this.bot.accountState.reset()
+            const cpuStart = process.cpuUsage()
+            const reportResources = () => {
+                const elapsed = Math.max(1, Date.now() - accountStartTime)
+                const cpu = process.cpuUsage(cpuStart)
+                this.bot.logger.info(
+                    'main',
+                    'ACCOUNT-RESOURCES',
+                    `pid=${process.pid} | elapsedSeconds=${(elapsed / 1000).toFixed(1)} | nodeRssMiB=${Math.round(process.memoryUsage.rss() / 1048576)}` +
+                        ` | nodeCpuPercent=${((cpu.user + cpu.system) / (10 * elapsed)).toFixed(1)} | browsers=${this.bot.sessions.manager.activeBrowserCount}`
+                )
+            }
+            const resources = setInterval(reportResources, 30000)
+            resources.unref()
 
             try {
                 const cachedRegion =
@@ -365,6 +376,19 @@ export class RunCoordinator {
                 }
                 accountStats.push(stats)
                 logAccountResult(this.bot, stats)
+            } finally {
+                clearInterval(resources)
+                reportResources()
+            }
+
+            // Deliver each completed account before starting the next one. A later
+            // worker crash must not turn previously reported results into failures.
+            if (cluster.isWorker) {
+                const result = accountStats[accountStats.length - 1]!
+                await new Promise<void>((resolve, reject) => {
+                    if (!process.send) return reject(new Error('Worker IPC disconnected'))
+                    process.send({ __accountResult: result }, error => (error ? reject(error) : resolve()))
+                })
             }
         }
 
@@ -380,8 +404,6 @@ export class RunCoordinator {
             await flushRunResources()
             process.exitCode = this.bot.cancellation.signal.aborted ? 143 : 0
         }
-
-        return accountStats
     }
 
     private async waitBeforeNextAccount(nextEmail?: string): Promise<void> {

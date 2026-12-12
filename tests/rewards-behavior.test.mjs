@@ -755,6 +755,72 @@ test('a rendered card hash accepts the Bing offer id reported for that click', a
     assert.equal(reportBelongsToOffer('QuoteOffer', 'OtherOffer'), false)
 })
 
+test('a known offer keeps the activity report received during the post-click wait', async t => {
+    const { EventEmitter } = await import('node:events')
+    const { createRequire } = await import('node:module')
+    const require = createRequire(import.meta.url)
+    const { BrowserRewardNavigator } = require('../dist/rewards/browser/actions/BrowserRewardNavigator.js')
+    t.mock.method(require('../dist/browser/GhostClick.js'), 'ghostClick', async () => {})
+    const context = new EventEmitter()
+    const page = Object.assign(new EventEmitter(), {
+        context: () => context,
+        bringToFront: async () => {},
+        url: () => 'about:blank',
+        waitForLoadState: async () => {},
+        isClosed: () => false
+    })
+    const navigator = new BrowserRewardNavigator({
+        signal: new AbortController().signal,
+        logger: { debug() {} },
+        browser: { utils: { dismissMessages: async () => {} } },
+        utils: {
+            wait: async () => {
+                context.emit('request', {
+                    method: () => 'POST',
+                    url: () => 'https://www.bing.com/msrewards/api/v1/reportactivity',
+                    frame: () => ({ page: () => page }),
+                    postDataJSON: () => ({ OfferId: 'Example' }),
+                    response: async () => ({
+                        ok: () => true,
+                        json: async () => ({ ErrorDetail: { ErrorCode: 0 }, OfferComplete: true, EarnedCredits: 5 })
+                    })
+                })
+            }
+        }
+    })
+    const clicked = await navigator.click(page, { getAttribute: async () => null }, 'Example', {
+        activationOnly: true,
+        timeout: 1000
+    })
+    t.after(clicked.close)
+    assert.equal(clicked.activityReport?.earnedCredits, 5)
+    assert.equal(context.listenerCount('request'), 0)
+})
+
+test('level-up status distinguishes evidence for today from negations and multi-day counts', async () => {
+    const { streaksFromLevelUpHtml } = await import('../dist/rewards/shared/parsers/LevelUpStreaks.js')
+    const { isStreakCompleteToday } = await import('../dist/rewards/shared/Streaks.js')
+    const read = status =>
+        streaksFromLevelUpHtml(
+            `<section id="levelup"><button>Check in to Bing app for 7 days ${status}</button></section>`
+        )[0]
+    for (const status of [
+        'Not completed',
+        'Not yet checked in',
+        'In progress, 2 of 7 days completed',
+        '2/7 days completed',
+        'Completed 2 of 7 days'
+    ]) {
+        const streak = read(status)
+        assert.ok(streak)
+        assert.equal(isStreakCompleteToday(streak), false, status)
+    }
+    assert.equal(read('In progress, 2 of 7 days completed').completedDays, 2)
+    assert.equal(read('2/7 days completed').activitiesTotal, 0)
+    assert.equal(isStreakCompleteToday(read('2/7 days, completed today')), true)
+    assert.equal(isStreakCompleteToday(read('Checked in')), true)
+})
+
 test('level-up buttons fill missing streak readings and leave flight streaks unchanged', async () => {
     const { createRequire } = await import('node:module')
     const require = createRequire(import.meta.url)

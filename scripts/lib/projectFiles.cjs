@@ -32,7 +32,7 @@ function resolveProjectFile(filename, root = getProjectRoot()) {
     ].find(file => fs.existsSync(file))
 }
 
-function loadEnvFile(root) {
+function loadEnvFile(root, target = process.env) {
     const file = resolveProjectFile('.env', root)
     if (!file) return null
     for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
@@ -44,7 +44,7 @@ function loadEnvFile(root) {
         let value = text.slice(separator + 1).trim()
         if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))
             value = value.slice(1, -1)
-        if (process.env[key] === undefined) process.env[key] = value
+        if (target[key] === undefined) target[key] = value
     }
     return file
 }

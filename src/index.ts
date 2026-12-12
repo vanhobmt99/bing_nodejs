@@ -1,6 +1,7 @@
 import cluster from 'node:cluster'
 import { createBot } from './core/createBot'
 import { loadConfig } from './config/Load'
+import { beginSessionJob } from './config/Preflight'
 import { checkNodeVersion } from './config/Validator'
 import { flushRunResources, installProcessLifecycle } from './core/ProcessLifecycle'
 import { installClusterStdinRelay, teardownClusterStdinRelay } from './browser/auth/methods/LoginUtils'
@@ -11,15 +12,21 @@ async function main(): Promise<void> {
     const bot = createBot(loadConfig())
     installProcessLifecycle(bot.context)
     if (cluster.isPrimary) installClusterStdinRelay(bot.context.cancellation.signal)
+    let release: (() => void) | undefined
     try {
         await bot.initialize()
+        if (cluster.isPrimary) release = beginSessionJob(bot.context.config)
         await bot.run()
     } finally {
         if (cluster.isPrimary) {
             teardownClusterStdinRelay()
-            await bot.context.sessions.closeAll()
-            await flushRunResources()
-            if (process.connected) process.disconnect()
+            try {
+                await bot.context.sessions.closeAll()
+                await flushRunResources()
+            } finally {
+                release?.()
+                if (process.connected) process.disconnect()
+            }
         }
     }
 }

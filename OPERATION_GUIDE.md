@@ -51,6 +51,14 @@ The synchronizer creates a missing config, and patching an existing config creat
 
 Configuration is validated using built-in defaults and supported `CONFIG_*` overrides. Shell environment values take precedence over values loaded from `.env`. Project-file lookup checks the working directory before root, `dist`, and `src` fallbacks; running from the root avoids ambiguity.
 
+## Check the configuration
+
+After building, run `npm run check:config` from the project root. It checks the effective config, selected accounts, writable storage locations, free space and the integrity of an existing SQLite session store. This command does not launch a browser or a job. Missing settings use their defaults. Correct invalid or unknown settings if the check exits nonzero.
+
+Startup checks storage before opening a browser. Less than 500 MiB free triggers a warning. A failed SQLite check stops startup. Preserve the database and its WAL files and investigate permissions or corruption before retrying.
+
+One job at a time may use a session directory. This includes direct and tracked rewards runs, session generation, manual login, opening a session and deleting sessions. Workers inside one job share access. A persistent `sessions.db.lock` file is normal. SQLite releases ownership when the holder exits. Close the active job before retrying and leave the lock file in place.
+
 ## Run and Sign In
 
 Set `rewardsMode` to `browser` or `api` in configuration, or use `CONFIG_REWARDS_MODE`. Browser mode uses rendered pages for browser tasks; API mode signs in with Chromium, saves cookies, closes sign-in browsers, and performs rewards tasks over HTTP. Both modes can use shared app/API actions.
@@ -61,6 +69,14 @@ npm run start:tracked
 ```
 
 `npm start` runs a direct rewards job for configured accounts. `npm run start:tracked` runs the same job through `ProcessManager` so CLI or batch runs also persist summaries to `config/run-history.json`, search diagnostics to `diagnostics/search/events.jsonl`, and plain-text logs to `diagnostics/runs/`. `npm run ts-start` and `npm run dev` also execute the bot; they are not passive compilation or watch commands. Stop a foreground process with Ctrl+C and allow cleanup to finish.
+
+`run.bat` uses the tracked CLI. Both accept terminal input for prompts. Piped input requires `INTERACTIVE_STDIN=true`. Jobs started by the Control API keep stdin detached. The tracked CLI and batch launcher return zero for completed and partial runs and a nonzero code for interrupted, cancelled or failed runs.
+
+The CLI and Control API share `API_RUN_HISTORY` (default 20) and the same history file. The API detects changes on the next history or metrics request. The adjacent `run-history.json.lock` coordinates writers. If an update fails, the writer attempts to save a private summary under `config/run-history.json.pending/`. Preserve a damaged history file before repairing it. Pending summaries are merged by run ID on the next tracked startup or save, subject to retention. If both writes fail, the tracked CLI exits nonzero and the API can only retry from memory until it exits.
+
+The rewards account timeout defaults to two hours including sign-in. Set `CONFIG_ACCOUNT_TIMEOUT=0` to disable it. On expiry the runner signals cancellation, closes the browser and waits for cleanup before reusing the worker. Code that ignores cancellation can delay cleanup. The budget excludes the delay between accounts and login-only jobs.
+
+Each worker reports its account results individually. The final `RUN-END` line includes counts by status and `unverifiedPoints` counts accounts whose credit could not be verified. This count can overlap any status. `ACCOUNT-RESOURCES` reports elapsed time, Node process RSS and average CPU relative to one core every 30 seconds and at account end. `BROWSER-RESOURCES` tracks connected browsers per worker. Browser subprocess memory and CPU are excluded. An expiry warning means no usable saved cookies remained after cleanup.
 
 For interactive sign-in without running rewards tasks:
 

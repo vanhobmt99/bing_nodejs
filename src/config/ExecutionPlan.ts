@@ -36,6 +36,7 @@ export function describeExecutionPlan(config: Config) {
                 : 'disabled',
         browserTaskOrder: browser ? ['flyout', 'earn-remaining', 'search', 'final-claims-and-balance', 'close'] : [],
         globalTimeout: config.globalTimeout,
+        accountTimeout: config.accountTimeout,
         ignoredSettings: browser
             ? []
             : [
