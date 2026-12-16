@@ -216,3 +216,44 @@ test('a worker crash preserves its earlier account and marks only missing result
     )
     assert.match(result.stdout, /nodeRssMiB=.*nodeCpuPercent=.*browsers=0/)
 })
+
+test('resolveSessionDirectory anchors relative sessionPath to projectRoot when cwd lacks config.json, and BrowserSessions.close skips disconnected browsers', async t => {
+    const { resolveSessionDirectory } = require('../scripts/lib/sessionDatabase.cjs')
+    const { BrowserSessions } = require('../dist/browser/BrowserSessions.js')
+
+    const tempProject = workspace(t)
+    const outsideCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rewards-outside-cwd-'))
+    t.after(() => fs.rmSync(outsideCwd, { recursive: true, force: true }))
+    fs.writeFileSync(path.join(tempProject, 'config.json'), '{}')
+
+    const prevCwd = process.cwd()
+    try {
+        process.chdir(outsideCwd)
+        assert.equal(resolveSessionDirectory('sessions', tempProject), path.join(tempProject, 'sessions'))
+        fs.writeFileSync(path.join(outsideCwd, 'config.json'), '{}')
+        assert.equal(resolveSessionDirectory('sessions', tempProject), path.join(outsideCwd, 'sessions'))
+    } finally {
+        process.chdir(prevCwd)
+    }
+
+    let cookiesRead = false
+    const sessions = Object.assign(Object.create(BrowserSessions.prototype), {
+        owned: new Map(),
+        bot: {
+            isMobile: false,
+            logger: { debug() {}, warn() {}, error() {} }
+        }
+    })
+    const disconnectedContext = {
+        browser: () => ({ isConnected: () => false }),
+        cookies: async () => {
+            cookiesRead = true
+            return []
+        },
+        close: () => new Promise(() => {})
+    }
+    const startedAt = Date.now()
+    await sessions.close(disconnectedContext, 'timeout@example.test')
+    assert.equal(cookiesRead, false)
+    assert.ok(Date.now() - startedAt < 500)
+})

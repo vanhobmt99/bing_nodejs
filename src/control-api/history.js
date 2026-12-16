@@ -5,7 +5,16 @@ import { writeJsonAtomic } from '../../scripts/lib/projectFiles.cjs'
 
 export function historyVersion(file) {
     const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false })
-    return stat ? `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}` : 'missing'
+    const main = stat ? `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}` : 'missing'
+    const pending = pendingFiles(file)
+        .map(item => path.basename(item))
+        .sort()
+        .join(',')
+    return pending ? `${main}|pending:${pending}` : main
+}
+
+export function hasPendingHistory(file) {
+    return pendingFiles(file).length > 0
 }
 
 export function queueRunHistory(file, entry) {

@@ -3,6 +3,7 @@ export function getSessionDbPath(
     projectRoot: string,
     sessionPath: string
 ): { dbPath: string; exists: boolean; candidates: string[] }
+export function resolveSessionDirectory(sessionPath: string, projectRoot?: string): string
 export function openSessionDb(dbPath: string, options?: { readonly?: boolean }): DatabaseSync
 export function acquireSessionLock(dbPath: string): () => void
 export function ensureSessionSchema(db: DatabaseSync): void

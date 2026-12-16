@@ -318,6 +318,8 @@ test('Docker configuration and shell scripts enable interactive stdin with LF en
     assert.match(dockerfile, /COPY --chmod=755 scripts\/docker\/send_input\.sh \.\/scripts\/docker\/send_input\.sh/)
 
     for (const relPath of [
+        'docker.sh',
+        'run.sh',
         'scripts/docker/entrypoint.sh',
         'scripts/docker/run_daily.sh',
         'scripts/docker/send_input.sh'
@@ -325,6 +327,13 @@ test('Docker configuration and shell scripts enable interactive stdin with LF en
         const raw = fs.readFileSync(path.join(repoRoot, relPath), 'utf8')
         assert.equal(raw.includes('\r'), false, `${relPath} must use LF line endings for Linux containers`)
     }
+
+    const dockerLauncher = fs.readFileSync(path.join(repoRoot, 'docker.sh'), 'utf8')
+    assert.match(dockerLauncher, /if \[ -s "config\/config\.json" \]; then/)
+    assert.doesNotMatch(dockerLauncher, /cp -f config\.json config\/config\.json/)
+
+    const linuxLauncher = fs.readFileSync(path.join(repoRoot, 'run.sh'), 'utf8')
+    assert.match(linuxLauncher, /npm run start:tracked/)
 
     const entrypoint = fs.readFileSync(path.join(repoRoot, 'scripts/docker/entrypoint.sh'), 'utf8')
     assert.match(entrypoint, /if \[ ! -s "\$CONFIG_FILE" \]; then/)

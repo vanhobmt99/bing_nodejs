@@ -797,6 +797,58 @@ test('a known offer keeps the activity report received during the post-click wai
     assert.equal(context.listenerCount('request'), 0)
 })
 
+test('a synthetic card:<hash> click settles after a non-crediting report without leaking abort listeners', async t => {
+    const { EventEmitter, getEventListeners } = await import('node:events')
+    const { createRequire } = await import('node:module')
+    const require = createRequire(import.meta.url)
+    const { BrowserRewardNavigator } = require('../dist/rewards/browser/actions/BrowserRewardNavigator.js')
+    const controller = new AbortController()
+    const context = new EventEmitter()
+    const page = Object.assign(new EventEmitter(), {
+        context: () => context,
+        bringToFront: async () => {},
+        url: () => 'https://www.bing.com/search?q=quote',
+        waitForLoadState: async () => {},
+        isClosed: () => false
+    })
+    t.mock.method(require('../dist/browser/GhostClick.js'), 'ghostClick', async () => {
+        context.emit('request', {
+            method: () => 'POST',
+            url: () => 'https://www.bing.com/msrewards/api/v1/reportactivity',
+            frame: () => ({ page: () => page }),
+            postDataJSON: () => ({ OfferId: 'ENUS_non_crediting_probe' }),
+            response: async () => ({
+                ok: () => true,
+                json: async () => ({ ErrorDetail: { ErrorCode: 0 }, OfferComplete: false, EarnedCredits: 0 })
+            })
+        })
+    })
+    let waitedMs = 0
+    const navigator = new BrowserRewardNavigator({
+        signal: controller.signal,
+        logger: { debug() {} },
+        browser: { utils: { dismissMessages: async () => {} } },
+        utils: {
+            wait: async ms => {
+                waitedMs += ms
+                await new Promise(resolve => setTimeout(resolve, ms))
+            }
+        }
+    })
+    const startedAt = Date.now()
+    const clicked = await navigator.click(page, { getAttribute: async () => null }, 'card:synthetic123', {
+        activationOnly: true,
+        timeout: 15000
+    })
+    t.after(clicked.close)
+    assert.equal(clicked.activityReport?.offerId, 'ENUS_non_crediting_probe')
+    assert.equal(clicked.activityReport?.earnedCredits, 0)
+    assert.ok(Date.now() - startedAt < 5000, 'Synthetic wait should settle after ~1.5s rather than full 15s timeout')
+    assert.ok(waitedMs < 5000)
+    assert.equal(getEventListeners(controller.signal, 'abort').length, 0)
+    assert.equal(context.listenerCount('request'), 0)
+})
+
 test('level-up status distinguishes evidence for today from negations and multi-day counts', async () => {
     const { streaksFromLevelUpHtml } = await import('../dist/rewards/shared/parsers/LevelUpStreaks.js')
     const { isStreakCompleteToday } = await import('../dist/rewards/shared/Streaks.js')
@@ -818,6 +870,8 @@ test('level-up status distinguishes evidence for today from negations and multi-
     assert.equal(read('In progress, 2 of 7 days completed').completedDays, 2)
     assert.equal(read('2/7 days completed').activitiesTotal, 0)
     assert.equal(isStreakCompleteToday(read('2/7 days, completed today')), true)
+    assert.equal(isStreakCompleteToday(read('7/7 days completed')), true)
+    assert.equal(isStreakCompleteToday(read('7 of 7 Completed')), true)
     assert.equal(isStreakCompleteToday(read('Checked in')), true)
 })
 

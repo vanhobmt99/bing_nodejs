@@ -149,6 +149,16 @@ export class BrowserSessions {
             if (owned.isMobile && this.bot.mainMobilePage?.context() === browser) this.bot.mainMobilePage = undefined
             if (!owned.isMobile && this.bot.mainDesktopPage?.context() === browser) this.bot.mainDesktopPage = undefined
         }
+        const browserConnected =
+            typeof browser.browser === 'function' ? browser.browser()?.isConnected() !== false : true
+        if (!browserConnected) {
+            this.bot.logger.debug(
+                this.bot.isMobile,
+                'CLOSE-BROWSER',
+                'Skipped context cleanup (Chromium process already closed)'
+            )
+            return
+        }
         try {
             try {
                 await this.bot.requestClient.closeHelperPages(browser)

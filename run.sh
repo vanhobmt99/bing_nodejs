@@ -62,7 +62,7 @@ npm run build
 echo ""
 
 echo "========================================================"
-echo "  BAT DAU CHAY TOOL"
+echo "  BAT DAU CHAY TOOL (CO LUU LICH SU VA LOG)"
 echo "========================================================"
 echo ""
-npm start
+npm run start:tracked

@@ -1,4 +1,4 @@
-import { appendRunHistory, historyVersion, loadRunHistory, queueRunHistory } from './history.js'
+import { appendRunHistory, hasPendingHistory, historyVersion, loadRunHistory, queueRunHistory } from './history.js'
 import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
@@ -388,11 +388,12 @@ export class ProcessManager extends EventEmitter {
             const version = historyVersion(this.historyPath)
             if (version !== this.historyVersion) {
                 const warn = message => this._controllerLog('warn', message)
-                this.historyVersion = version
-                const saved = recover
+                const shouldRecover = recover || hasPendingHistory(this.historyPath)
+                const saved = shouldRecover
                     ? appendRunHistory(this.historyPath, [], this.historySize, warn)
                     : loadRunHistory(this.historyPath, this.historySize, warn)
                 this.history = saved
+                this.historyVersion = historyVersion(this.historyPath)
                 const ids = new Set(saved.map(entry => entry.runId))
                 this.pendingHistory = this.pendingHistory.filter(entry => !ids.has(entry.runId))
             }
@@ -710,9 +711,12 @@ export class ProcessManager extends EventEmitter {
                 this._controllerLog('warn', message)
             )
             this.pendingHistory = []
+            this.historyVersion = historyVersion(this.historyPath)
         } catch {
             try {
-                queueRunHistory(this.historyPath, this.pendingHistory[0])
+                for (const entry of this.pendingHistory) {
+                    if (entry?.runId) queueRunHistory(this.historyPath, entry)
+                }
                 this._controllerLog('warn', 'Could not update run history. Saved a pending summary for recovery.')
             } catch {
                 this.historyWriteFailed = true

@@ -40,8 +40,9 @@ export function installProcessLifecycle(bot: BotContext): void {
         } catch {
             /* Continue shutdown if a browser already disconnected. */
         }
-        await flushRunResources()
         await Promise.allSettled(workerExits)
+        if (workerExits.length) await new Promise<void>(resolve => setImmediate(resolve))
+        await flushRunResources()
         process.exit(code)
     }
     process.once('beforeExit', () => {

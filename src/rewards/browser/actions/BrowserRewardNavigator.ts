@@ -718,23 +718,65 @@ export class BrowserRewardNavigator {
         timeoutMs: number
     ): Promise<BrowserClickResult['activityReport']> {
         const deadline = Date.now() + timeoutMs
+        let settledCount = 0
+        let firstObservedAt: number | null = null
+        let fallbackReport: BrowserClickResult['activityReport']
+
+        const awaitBatchWithDeadline = (
+            batch: Promise<BrowserClickResult['activityReport']>[]
+        ): Promise<BrowserClickResult['activityReport'][] | null> =>
+            new Promise((resolve, reject) => {
+                const remainingMs = Math.max(1, deadline - Date.now())
+                const onAbort = () => {
+                    clearTimeout(timer)
+                    reject(this.bot.signal.reason ?? new Error('Run cancelled'))
+                }
+                const cleanup = () => {
+                    clearTimeout(timer)
+                    this.bot.signal.removeEventListener('abort', onAbort)
+                }
+                const timer = setTimeout(() => {
+                    cleanup()
+                    resolve(null)
+                }, remainingMs)
+                this.bot.signal.addEventListener('abort', onAbort, { once: true })
+                if (this.bot.signal.aborted) {
+                    onAbort()
+                    return
+                }
+                Promise.all(batch).then(
+                    values => {
+                        cleanup()
+                        resolve(values)
+                    },
+                    () => {
+                        cleanup()
+                        resolve(null)
+                    }
+                )
+            })
+
         while (Date.now() < deadline) {
             this.bot.signal.throwIfAborted()
             const relevant = reports.filter(item => item.page === destinationPage)
-            if (relevant.length) {
-                const resolved = await Promise.race([
-                    Promise.all(relevant.map(item => item.result)),
-                    this.bot.utils.wait(Math.max(1, deadline - Date.now())).then(() => null)
-                ])
-                const report = resolved?.find(
+            if (relevant.length > settledCount) {
+                const resolved = await awaitBatchWithDeadline(relevant.map(item => item.result))
+                if (!resolved) break
+                settledCount = relevant.length
+                firstObservedAt ??= Date.now()
+                const credited = resolved.find(
                     item => item && item.accepted && (item.offerComplete || (item.earnedCredits ?? 0) > 0)
                 )
-                if (report) return report
+                if (credited) return credited
+                fallbackReport = resolved.find(item => item !== null && item !== undefined) ?? fallbackReport
+            }
+            if (firstObservedAt !== null && Date.now() - firstObservedAt >= 1500) {
+                return fallbackReport
             }
             if (Date.now() >= deadline) break
             await this.bot.utils.wait(Math.min(200, Math.max(1, deadline - Date.now())))
         }
-        return undefined
+        return fallbackReport
     }
 
     private parseUrl(raw: string): URL | null {

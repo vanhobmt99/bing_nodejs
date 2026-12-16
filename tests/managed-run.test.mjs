@@ -155,6 +155,35 @@ test('history polls reuse unchanged summaries and detect an atomic replacement',
     assert.equal(reads(), 2)
 })
 
+test('idle ProcessManager recovers pending CLI summaries and retries after transient read errors', t => {
+    const { manager, runCli } = fixture(t, completedRun)
+    fs.mkdirSync(path.dirname(manager.historyPath), { recursive: true })
+    fs.writeFileSync(manager.historyPath, '[broken')
+    assert.equal(runCli().status, 0)
+    const pendingDir = manager.historyPath + '.pending'
+    assert.equal(fs.readdirSync(pendingDir).length, 1)
+
+    // Poll while broken: must keep cached empty list and NOT poison historyVersion.
+    assert.deepEqual(manager.getHistory(), [])
+
+    // Repair run-history.json: next idle getHistory() recovers .pending without restart.
+    fs.writeFileSync(manager.historyPath, '[]')
+    assert.equal(manager.getHistory().length, 1)
+    assert.deepEqual(fs.readdirSync(pendingDir), [])
+
+    // Simulate a second pending summary appearing while main file mtime/size could otherwise match.
+    const [recoveredEntry] = JSON.parse(fs.readFileSync(manager.historyPath, 'utf8'))
+    const secondRunId = '00000000-0000-4000-8000-000000000099'
+    const secondEntry = {
+        ...recoveredEntry,
+        runId: secondRunId,
+        endedAt: new Date(Date.now() + 1000).toISOString()
+    }
+    fs.writeFileSync(path.join(pendingDir, `${secondRunId}.json`), JSON.stringify([secondEntry]))
+    assert.equal(manager.getHistory().length, 2)
+    assert.deepEqual(fs.readdirSync(pendingDir), [])
+})
+
 test('tracked CLI returns an error when neither history nor its recovery file can be written', t => {
     const { runCli, cwd } = fixture(t, completedRun)
     fs.writeFileSync(path.join(cwd, 'config'), 'blocked')

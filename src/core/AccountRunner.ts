@@ -50,6 +50,7 @@ export class AccountRunner {
                     this.bot.logger.warn('main', 'ACCOUNT-TIMEOUT', 'Could not close the browser on timeout')
                 })
             }, milliseconds)
+            deadline.unref()
         }
         try {
             const result = await executionContext.run({ isMobile: false, account }, async () => {

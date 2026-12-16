@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { acquireSessionLock, openSessionDb } from '../../scripts/lib/sessionDatabase.cjs'
+import { getProjectRoot } from '../../scripts/lib/projectFiles.cjs'
+import { acquireSessionLock, openSessionDb, resolveSessionDirectory } from '../../scripts/lib/sessionDatabase.cjs'
 import { logSystemMessage } from '../logging/LogEvent'
 import { loadAccounts, loadConfig } from './Load'
 import { checkNodeVersion } from './Validator'
@@ -9,7 +10,7 @@ import type { Config } from './Config'
 const minimumFreeBytes = 500 * 1024 * 1024
 
 export function checkStorage(sessionPath: string, warn: (message: string) => void): void {
-    const directory = path.resolve(sessionPath)
+    const directory = resolveSessionDirectory(sessionPath, getProjectRoot(__dirname))
     const checked = new Set<number>()
     for (const location of [directory, process.cwd()]) {
         let target = location
@@ -39,7 +40,8 @@ export function checkStorage(sessionPath: string, warn: (message: string) => voi
 }
 
 export function beginSessionJob(config: Config): () => void {
-    const release = acquireSessionLock(path.resolve(config.sessionPath, 'sessions.db'))
+    const directory = resolveSessionDirectory(config.sessionPath, getProjectRoot(__dirname))
+    const release = acquireSessionLock(path.join(directory, 'sessions.db'))
     try {
         checkStorage(config.sessionPath, message => logSystemMessage('warn', 'PREFLIGHT', message))
         return release

@@ -1,5 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { openSessionDb, ensureSessionSchema, closeSessionDb } from '../../scripts/lib/sessionDatabase.cjs'
+import { getProjectRoot } from '../../scripts/lib/projectFiles.cjs'
+import {
+    openSessionDb,
+    ensureSessionSchema,
+    closeSessionDb,
+    resolveSessionDirectory
+} from '../../scripts/lib/sessionDatabase.cjs'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -31,12 +37,12 @@ function platformOf(isMobile: boolean): 'mobile' | 'desktop' {
 }
 
 function getDb(sessionPath: string): DatabaseSync {
-    const requestedDirectory = path.resolve(process.cwd(), sessionPath)
+    const requestedDirectory = resolveSessionDirectory(sessionPath, getProjectRoot(__dirname))
     if (db && activeDirectory === requestedDirectory) return db
     if (db) closeSessionStore()
     activeDirectory = requestedDirectory
 
-    const dir = path.resolve(process.cwd(), sessionPath)
+    const dir = requestedDirectory
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     try {
         fs.chmodSync(dir, 0o700)

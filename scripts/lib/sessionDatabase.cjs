@@ -3,6 +3,7 @@ const path = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
 
 function getSessionDbPath(projectRoot, sessionPath) {
+    const cwdHasConfig = fs.existsSync(path.resolve(process.cwd(), 'config.json'))
     const candidates = [
         path.resolve(process.cwd(), sessionPath, 'sessions.db'),
         ...[projectRoot, path.join(projectRoot, 'dist'), path.join(projectRoot, 'src')].map(root =>
@@ -10,7 +11,19 @@ function getSessionDbPath(projectRoot, sessionPath) {
         )
     ]
     const found = candidates.find(candidate => fs.existsSync(candidate))
-    return { dbPath: found ?? candidates[0], exists: Boolean(found), candidates }
+    const fallback =
+        !cwdHasConfig && projectRoot && fs.existsSync(path.join(projectRoot, 'config.json'))
+            ? path.resolve(projectRoot, sessionPath, 'sessions.db')
+            : candidates[0]
+    return { dbPath: found ?? fallback, exists: Boolean(found), candidates }
+}
+
+function resolveSessionDirectory(sessionPath, projectRoot) {
+    if (path.isAbsolute(sessionPath)) return path.normalize(sessionPath)
+    if (fs.existsSync(path.resolve(process.cwd(), 'config.json')) || !projectRoot) {
+        return path.resolve(process.cwd(), sessionPath)
+    }
+    return path.dirname(getSessionDbPath(projectRoot, sessionPath).dbPath)
 }
 
 // Reserve a separate SQLite file so the job's own workers can still share sessions.db.
@@ -98,6 +111,7 @@ function clearSessionRows(db, email) {
 
 module.exports = {
     getSessionDbPath,
+    resolveSessionDirectory,
     acquireSessionLock,
     openSessionDb,
     ensureSessionSchema,

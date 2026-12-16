@@ -114,6 +114,7 @@ function progress(control: LevelUpControl): {
     if (/\bnot (?:yet )?(?:completed|done|claimed|checked in)\b/i.test(source)) today = false
     else if (/\b(?:completed|done|claimed|checked in) today\b/i.test(source)) today = true
     else if (/\bin progress\b/i.test(source)) today = false
+    else if (completed !== null && total !== null && total > 0 && completed === total) today = true
     else if (!fraction && status.test(source)) today = true
     return { completed, total, today }
 }

@@ -18,15 +18,17 @@ fi
 # 2. Tao cac thu muc can thiet
 mkdir -p config diagnostics sessions
 
-# 3. Tu dong dong bo config.json vao thu muc config/
-if [ -f "config.json" ]; then
-    echo "[1/3] Dong bo config.json vao thu muc config/config.json..."
-    cp -f config.json config/config.json
-elif [ ! -f "config/config.json" ] && [ -f "config.example.json" ]; then
+# 3. Khoi tao config/config.json neu chua co (giu nguyen neu da ton tai)
+if [ -s "config/config.json" ]; then
+    echo "[1/3] File config/config.json da ton tai, giu nguyen cau hinh hien co."
+elif [ -f "config.json" ]; then
+    echo "[1/3] Khoi tao config/config.json tu config.json..."
+    cp config.json config/config.json
+elif [ -f "config.example.json" ]; then
     echo "[1/3] Tao config/config.json tu config.example.json..."
-    cp -f config.example.json config/config.json
+    cp config.example.json config/config.json
 else
-    echo "[1/3] File config/config.json: OK!"
+    echo "[1/3] Chua co config.json mau; container se tu khoi tao khi chay."
 fi
 
 # 4. Kiem tra file .env
