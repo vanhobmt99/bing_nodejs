@@ -15,6 +15,8 @@ import { mergeAccountInfo } from '../parsers/NormalizeRewards'
 import { accountReset } from '../AccountReset'
 import { observePunchCard } from '../PunchCardProgress'
 
+const COOKIE_SYNC_TIMEOUT_MS = 5000
+
 type UserDataTransport = 'node-http' | 'in-page'
 
 export class AccountData implements AccountDataSource {
@@ -35,7 +37,6 @@ export class AccountData implements AccountDataSource {
         const errors: unknown[] = []
         const failures: string[] = []
         const maxRounds = 3
-        const deadline = Date.now() + browserTimeout(this.bot)
         const transports: UserDataTransport[] = this.bot.activePage ? ['node-http', 'in-page'] : ['node-http']
         const attempts = transports.flatMap(via => [
             { via, url: URLs.rewards.userInfoApi, map: mapApiDashboard },
@@ -43,6 +44,7 @@ export class AccountData implements AccountDataSource {
         ])
 
         for (let round = 1; round <= maxRounds; round++) {
+            const deadline = Date.now() + browserTimeout(this.bot)
             const roundErrors: unknown[] = []
             for (const [index, { via, url, map }] of attempts.entries()) {
                 this.bot.signal.throwIfAborted()
@@ -81,19 +83,40 @@ export class AccountData implements AccountDataSource {
                 break
             }
             const delayMs = 1500 * round
-            if (Date.now() + delayMs >= deadline) break
             this.bot.logger.warn(
                 this.bot.isMobile,
                 'GET-DASHBOARD-DATA',
-                `All dashboard sources failed transiently; retrying | round=${round}/${maxRounds} | retryInMs=${delayMs}` +
-                    ` | remainingMs=${Math.max(0, deadline - Date.now())}`
+                `All dashboard sources failed transiently; retrying | round=${round}/${maxRounds} | retryInMs=${delayMs}`
             )
             await this.bot.utils.wait(delayMs)
+            this.bot.signal.throwIfAborted()
         }
 
         const message = `Rewards user data unavailable | ${failures.join(' | ')}`
         this.bot.logger.error(this.bot.isMobile, 'GET-DASHBOARD-DATA', message)
         throw new AggregateError(errors, message)
+    }
+
+    private async synchronizeWithDeadline(deadline: number): Promise<void> {
+        const syncTimeout = Math.min(COOKIE_SYNC_TIMEOUT_MS, Math.max(250, deadline - Date.now()))
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let onAbort: (() => void) | undefined
+        try {
+            await Promise.race([
+                this.bot.sessionState.synchronize('GET-DASHBOARD-DATA'),
+                new Promise<void>(resolve => {
+                    timer = setTimeout(resolve, syncTimeout)
+                    onAbort = () => resolve()
+                    this.bot.signal.addEventListener('abort', onAbort, { once: true })
+                    if (this.bot.signal.aborted) resolve()
+                })
+            ])
+        } catch {
+            // Proceed with cached cookies when synchronization fails or times out.
+        } finally {
+            if (timer) clearTimeout(timer)
+            if (onAbort) this.bot.signal.removeEventListener('abort', onAbort)
+        }
     }
 
     private async fetchDashboard<T>(
@@ -102,7 +125,7 @@ export class AccountData implements AccountDataSource {
         via: UserDataTransport,
         deadline: number
     ): Promise<RewardsState> {
-        if (via === 'node-http' && this.bot.activePage) await this.bot.sessionState.synchronize('GET-DASHBOARD-DATA')
+        if (via === 'node-http' && this.bot.activePage) await this.synchronizeWithDeadline(deadline)
         this.bot.signal.throwIfAborted()
         const origin = new URL(url).origin
         const acceptLangOverride =

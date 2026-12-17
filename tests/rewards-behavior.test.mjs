@@ -923,3 +923,155 @@ test('level-up buttons fill missing streak readings and leave flight streaks unc
     const snapshot = parser.snapshotPage(html)
     assert.deepEqual(snapshot.streaks.map(streak => streak.partner).sort(), ['bing', 'bingapp', 'dailyset'])
 })
+
+test('AccountData.getDashboardData bounds cookie sync waits and resets round timeout budget (#652)', async () => {
+    const { AccountData } = await import('../dist/rewards/shared/data/AccountData.js')
+
+    let neverResolvedCleared = false
+    let syncPromise
+    const waits = []
+    let calls = 0
+    const bot = {
+        signal: new AbortController().signal,
+        isMobile: false,
+        activePage: { isClosed: () => false },
+        config: { globalTimeout: 300 },
+        accountLocale: { acceptLanguage: 'en-US,en;q=0.9' },
+        reactSnapshot: undefined,
+        userData: { currentPoints: 0, initialPoints: 0, timezone: 'UTC' },
+        browser: { userAgentManager: { getRequestHeaders: () => ({ 'user-agent': 'UA' }) } },
+        sessionState: {
+            getCachedCookies: () => [{ name: '_U', value: 'cached', domain: '.bing.com', path: '/' }],
+            synchronize: () => {
+                syncPromise = new Promise(resolve => {
+                    const timer = setTimeout(() => {
+                        neverResolvedCleared = true
+                        resolve()
+                    }, 5000)
+                    timer.unref()
+                })
+                return syncPromise
+            },
+            browserRequest: async () => {
+                calls++
+                if (calls <= 2) throw new Error('tcp connect error (code 10013)')
+                return {
+                    status: 200,
+                    data: { dashboard: { userStatus: { availablePoints: 250, isRewardsUser: true, counters: {} } } },
+                    headers: {}
+                }
+            }
+        },
+        requestClient: {
+            request: async () => {
+                throw new Error('Failed to fetch (net::ERR_CONNECTION_RESET)')
+            }
+        },
+        accountState: { observe() {}, initialBalance: 100, defer() {} },
+        logger: { warn() {}, error() {}, debug() {}, event() {} },
+        utils: { wait: async ms => waits.push(ms) }
+    }
+
+    const started = Date.now()
+    const state = await new AccountData(bot, {}).getDashboardData()
+    const elapsed = Date.now() - started
+
+    assert.equal(state.dashboard.userStatus.availablePoints, 250)
+    assert.equal(neverResolvedCleared, false, 'getDashboardData must not wait for stalled 5s synchronize()')
+    assert.ok(elapsed < 2500, `bounded sync and fresh round deadline should finish promptly (elapsed=${elapsed}ms)`)
+    assert.deepEqual(waits, [1500])
+})
+
+test('EdgeBrowsing falls back to regular browser identity when app-profile /earn omits Edge streak (#653)', async () => {
+    const { EdgeBrowsing } = await import('../dist/rewards/shared/edge/EdgeBrowsing.js')
+
+    const emptySnapshot = {
+        offers: [],
+        reportable: [],
+        streaks: [{ partner: 'dailyset', isEnabled: true }],
+        streakProtection: null,
+        account: { availablePoints: 500, level: 2, pointsProgress: 0, pointsRemaining: 0, lifetimeEarn: 500 }
+    }
+    const browserVariantSnapshot = {
+        offers: [],
+        reportable: [],
+        streaks: [
+            {
+                partner: 'edge',
+                isEnabled: false,
+                activationOfferId: 'edge_flight_1_ww_treatment_eligible',
+                activationHash: 'hash_edge_714',
+                activationActivityType: 714,
+                activitiesCompleted: 0,
+                activitiesTotal: 1,
+                completedDays: 0,
+                currentDay: 1,
+                totalDays: 7,
+                isCurrentDayCompleted: false,
+                dailyPoints: [],
+                destinationUrl: null,
+                resetAt: null
+            }
+        ],
+        streakProtection: null,
+        account: { availablePoints: 500, level: 2, pointsProgress: 0, pointsRemaining: 0, lifetimeEarn: 500 }
+    }
+    const confirmedVariantSnapshot = {
+        ...browserVariantSnapshot,
+        streaks: [{ ...browserVariantSnapshot.streaks[0], isEnabled: true }]
+    }
+
+    let browserVariantCalls = 0
+    const capturedHeaders = []
+    let serverActionReported = false
+    const bot = {
+        signal: new AbortController().signal,
+        isMobile: false,
+        config: { rewardsMode: 'api' },
+        accountLocale: { acceptLanguage: 'en-US,en;q=0.9' },
+        userData: { geoLocale: 'US', timezoneOffset: '0' },
+        reactSnapshot: emptySnapshot,
+        reactSnapshots: { desktop: emptySnapshot, mobile: null },
+        nextActions: { reportActivity: 'action_report_714' },
+        browser: {
+            userAgentManager: {
+                getRequestHeaders: () => ({ 'User-Agent': 'Mozilla/5.0 RegularBrowser' })
+            }
+        },
+        sessionState: {
+            browserRequest: async req => {
+                browserVariantCalls++
+                capturedHeaders.push(req.headers)
+                return { status: 200, data: browserVariantCalls === 1 ? 'variant-1' : 'variant-2', headers: {} }
+            }
+        },
+        pageParser: {
+            snapshotPage: html => (html === 'variant-1' ? browserVariantSnapshot : confirmedVariantSnapshot)
+        },
+        rewards: {
+            refreshEarnSnapshot: async () => emptySnapshot,
+            getDashboardData: async () => ({ dashboard: {} }),
+            reportServerAction: async () => {
+                serverActionReported = true
+                return { status: 200, acknowledged: false, availablePoints: 500 }
+            }
+        },
+        utils: {
+            randomDelay: () => 0,
+            wait: async () => undefined
+        },
+        logger: { debug() {}, info() {}, warn() {}, error() {} }
+    }
+
+    const edge = new EdgeBrowsing(bot)
+    const outcome = await edge.activate({ dashboard: {} })
+    assert.equal(serverActionReported, true)
+    assert.equal(browserVariantCalls, 2, 'Should use browser-variant fallback for both discovery and confirmation')
+    assert.equal(capturedHeaders[0]['User-Agent'] ?? capturedHeaders[0]['user-agent'], 'Mozilla/5.0 RegularBrowser')
+    assert.equal(outcome.status, 'activated')
+    assert.equal(outcome.reason, 'activation-confirmed')
+
+    const alreadyActiveOutcome = await edge.activate({ dashboard: {} })
+    assert.equal(alreadyActiveOutcome.status, 'already-active')
+    assert.equal(alreadyActiveOutcome.reason, 'already-active')
+})
