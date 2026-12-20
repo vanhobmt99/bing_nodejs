@@ -55,17 +55,18 @@ export class ApiWorkflow implements AccountWorkflow {
             }
             this.bot.signal.throwIfAborted()
 
-            const earnable = await this.bot.rewards.getWebPoints(data)
+            const mobileQuota = workers.doMobileSearch ? initialSearches.mobileMissing : 0
+            const desktopQuota = workers.doDesktopSearch ? initialSearches.desktopMissing : 0
             this.bot.logger.event(
                 'main',
                 'POINTS',
-                `Earnable today | Mobile: ${initialSearches.mobileQuotaKnown ? earnable.mobileSearchPoints : 'unknown'}` +
-                    ` | Browser: ${initialSearches.desktopQuotaKnown ? earnable.desktopSearchPoints : 'unknown'}` +
+                `Earnable today | Mobile: ${initialSearches.mobileQuotaKnown ? mobileQuota : 'unknown'}` +
+                    ` | Browser: ${initialSearches.desktopQuotaKnown ? desktopQuota : 'unknown'}` +
                     ` | App: ${appWorkers ? 'pending app data' : 'disabled'} | ${account.email} | locale: ${this.bot.accountLocale.locale}`,
                 {
                     kind: 'quota',
-                    mobile: initialSearches.mobileQuotaKnown ? earnable.mobileSearchPoints : null,
-                    browser: initialSearches.desktopQuotaKnown ? earnable.desktopSearchPoints : null,
+                    mobile: initialSearches.mobileQuotaKnown ? mobileQuota : null,
+                    browser: initialSearches.desktopQuotaKnown ? desktopQuota : null,
                     app: appWorkers ? null : 0,
                     appState: appWorkers ? 'pending' : 'disabled',
                     locale: this.bot.accountLocale.locale
@@ -95,7 +96,10 @@ export class ApiWorkflow implements AccountWorkflow {
                     if (doBonus) bonusPoints = await this.bot.searchManager.bonusMobile(account)
                 })
 
-            if (searchSettings.parallelSearching && mobileNeeded) {
+            const unknownQuota =
+                (desktopSearches.doDesktop && !desktopSearches.desktopQuotaKnown) ||
+                (mobileSearch && !desktopSearches.mobileQuotaKnown)
+            if (searchSettings.parallelSearching && mobileNeeded && !unknownQuota) {
                 this.bot.logger.debug(
                     'main',
                     'FLOW',

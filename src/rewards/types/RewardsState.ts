@@ -63,6 +63,7 @@ export interface UserStatus {
 
 export interface Counters {
     pcSearch?: BasePromotion[]
+    pcSearchPlaceholder?: boolean
     mobileSearch?: BasePromotion[]
     activityAndQuiz?: BasePromotion[]
     dailyPoint?: BasePromotion[]

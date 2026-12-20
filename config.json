@@ -1,20 +1,20 @@
 {
     "sessionPath": "sessions",
     "headless": true,
-    "clusters": 6,
-    "rewardsMode": "browser",
+    "clusters": 8,
+    "rewardsMode": "api",
     "errorDiagnostics": true,
     "ensureStreakProtection": true,
     "autoClaimPunchcardRewards": true,
     "continueOnBotWarning": true,
-    "skipNonPointTasks": true,
+    "skipNonPointTasks": false,
     "accountDelay": {
-        "min": "2min",
-        "max": "4min"
+        "min": "30sec",
+        "max": "60sec"
     },
     "taskDelay": {
-        "min": "15sec",
-        "max": "28sec"
+        "min": "10sec",
+        "max": "22sec"
     },
     "workers": {
         "doDailySet": true,
@@ -34,7 +34,7 @@
         "urlReward": true,
         "searchOnBing": true
     },
-    "searchOnBingLocalQueries": false,
+    "searchOnBingLocalQueries": true,
     "globalTimeout": "45sec",
     "accountTimeout": "2h",
     "searchSettings": {
@@ -43,7 +43,7 @@
         "clickRandomResults": true,
         "runOnZeroPoints": false,
         "maxBonusSearches": 35,
-        "parallelSearching": true,
+        "parallelSearching": false,
         "clusterSearch": true,
         "useAccountLocale": true,
         "queryEngines": ["google", "wikipedia", "wikirandom", "reddit", "hackernews", "rss.googleNews", "local"],
@@ -53,13 +53,13 @@
             "max": "25sec"
         },
         "readDelay": {
-            "min": "20s",
-            "max": "30sec"
+            "min": "10sec",
+            "max": "22sec"
         }
     },
     "experimental": {
         "blockMedia": true,
-        "edgeBrowsing": false,
+        "edgeBrowsing": true,
         "browserSearchApiReport": true
     },
     "debugLogs": false,

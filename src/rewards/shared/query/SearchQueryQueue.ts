@@ -16,14 +16,17 @@ export class SearchQueryQueue {
     private activeMainTopic = ''
     private activeClusterSize = 0
     private activeClusterIndex = 0
-    private readonly seenTopics = new Set<string>()
-    private readonly seenQueries = new Set<string>()
+    private readonly seenTopics: Set<string>
+    private readonly seenQueries: Set<string>
     private refillCount = 0
 
     constructor(
         private readonly bot: BotContext,
         private readonly queryCore = new QueryEngine(bot)
-    ) {}
+    ) {
+        this.seenTopics = bot.usedSearchTopics ?? new Set<string>()
+        this.seenQueries = bot.usedSearchQueries ?? new Set<string>()
+    }
 
     async prepare(): Promise<number> {
         if (!this.topics.length) await this.refillTopics()
@@ -58,14 +61,15 @@ export class SearchQueryQueue {
             }
 
             const cluster = await this.queryCore.getCluster(mainTopic)
+            const clusterSeen = new Set<string>()
             let skippedSeen = 0
             this.activeCluster = cluster.filter(query => {
                 const key = queryFingerprint(query.text)
-                if (!key || this.seenQueries.has(key)) {
+                if (!key || this.seenQueries.has(key) || clusterSeen.has(key)) {
                     skippedSeen++
                     return false
                 }
-                this.seenQueries.add(key)
+                clusterSeen.add(key)
                 return true
             })
             this.activeMainTopic = mainTopic.text
@@ -82,6 +86,8 @@ export class SearchQueryQueue {
         const query = this.activeCluster.shift() ?? null
         if (!query) return null
 
+        const emittedKey = queryFingerprint(query.text)
+        if (emittedKey) this.seenQueries.add(emittedKey)
         this.activeClusterIndex++
         this.bot.logger.debug(
             this.bot.isMobile,
@@ -108,18 +114,23 @@ export class SearchQueryQueue {
     }
 
     private async refillTopics(): Promise<number> {
-        const topics = await this.queryCore.getTopics(this.refillCount > 0)
-        this.refillCount++
-        this.topics = topics.filter(topic => {
-            const key = queryFingerprint(topic.text)
-            return key.length > 0 && !this.seenTopics.has(key) && !this.seenQueries.has(key)
-        })
-        this.topicIndex = 0
-        this.bot.logger.debug(
-            this.bot.isMobile,
-            'QUERY-QUEUE',
-            `Topic pool refilled | received=${topics.length} | queued=${this.topics.length} | previouslySeen=${this.seenTopics.size}`
-        )
+        let forceRefresh = this.refillCount > 0
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const topics = await this.queryCore.getTopics(forceRefresh)
+            this.refillCount++
+            this.topics = topics.filter(topic => {
+                const key = queryFingerprint(topic.text)
+                return key.length > 0 && !this.seenTopics.has(key) && !this.seenQueries.has(key)
+            })
+            this.topicIndex = 0
+            this.bot.logger.debug(
+                this.bot.isMobile,
+                'QUERY-QUEUE',
+                `Topic pool refilled | received=${topics.length} | queued=${this.topics.length} | previouslySeen=${this.seenTopics.size}`
+            )
+            if (this.topics.length > 0 || forceRefresh) break
+            forceRefresh = true
+        }
         return this.topics.length
     }
 }

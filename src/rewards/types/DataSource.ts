@@ -1,5 +1,5 @@
 import type { Page } from 'patchright'
-import type { RewardsState } from './RewardsState'
+import type { Counters, RewardsState } from './RewardsState'
 
 export interface TaskDataSource {
     reset(): void
@@ -10,4 +10,5 @@ export interface TaskDataSource {
 
 export interface AccountDataSource extends TaskDataSource {
     getDashboardData(): Promise<RewardsState>
+    getFlyoutSearchCounters(ruid: string): Promise<Counters | null>
 }

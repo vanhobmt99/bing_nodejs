@@ -1,5 +1,5 @@
 import type { BotContext } from '../../../core/BotContext'
-import type { Counters, BasePromotion } from '../../types/RewardsState'
+import type { Counters, BasePromotion, RewardsState } from '../../types/RewardsState'
 import type { MissingSearchPoints } from '../../types/Points'
 import type { EarnSearchQuota } from '../parsers/RewardsPageParser'
 import { pointDelta, pointValue, promotionProgress } from '../PointAccounting'
@@ -28,14 +28,60 @@ export function toSearchCounter(offerId: string, counter: { max: number; progres
     }
 }
 
+function withoutPcPlaceholder(counters: Counters): Counters {
+    return counters.pcSearch?.every(counter => counter.pointProgressMax === 0)
+        ? { ...counters, pcSearch: undefined, pcSearchPlaceholder: true }
+        : counters
+}
+
 export function applyEarnSearchQuota(counters: Counters, quota: EarnSearchQuota | null | undefined): Counters {
+    counters = withoutPcPlaceholder(counters)
     if (!quota) return counters
     if (counters.pcSearch !== undefined && counters.mobileSearch !== undefined) return counters
+    // Earn can return 0/0 while the dashboard still has desktop points available.
+    const pcSearch =
+        counters.pcSearch ?? (quota.pc && quota.pc.max > 0 ? [toSearchCounter('pcSearch', quota.pc)] : undefined)
     return {
         ...counters,
-        pcSearch: counters.pcSearch ?? [toSearchCounter('pcSearch', quota.pc)],
+        pcSearch,
+        pcSearchPlaceholder: !pcSearch && (counters.pcSearchPlaceholder || quota.pc?.max === 0),
         mobileSearch:
             counters.mobileSearch ?? (quota.mobile ? [toSearchCounter('mobileSearch', quota.mobile)] : undefined)
+    }
+}
+
+export async function resolveSearchCounters(bot: BotContext, data: RewardsState, fresh = false) {
+    let counters = withoutPcPlaceholder(data.dashboard.userStatus.counters)
+    const selected = bot.isMobile ? counters.mobileSearch : counters.pcSearch
+    let source = selected || (!bot.isMobile && counters.pcSearchPlaceholder) ? 'dashboard' : 'unavailable'
+    if (!counters.pcSearch || !counters.mobileSearch) {
+        const earn = await bot.rewards?.getEarnSearchQuota?.(fresh)
+        counters = applyEarnSearchQuota(counters, earn)
+        if (!selected && (bot.isMobile ? earn?.mobile : earn?.pc)) source = 'earn-page'
+    }
+
+    const ruid = data.profile?.ruid
+    const missing = bot.isMobile ? !counters.mobileSearch : !counters.pcSearch
+    if (!missing) return { counters, source }
+    if (!ruid) return { counters, source, errorCode: 'flyout-missing-account-id' }
+    if (data.sourceInfo.source === 'bing-flyout') return { counters, source, errorCode: 'flyout-already-read' }
+    const enabled = bot.isMobile ? bot.config.workers.doMobileSearch : bot.config.workers.doDesktopSearch
+    if (!enabled) return { counters, source }
+
+    const fallback = await bot.mode.accountData.getFlyoutSearchCounters(ruid)
+    if (!fallback) return { counters, source, errorCode: 'flyout-unavailable' }
+    const flyout = withoutPcPlaceholder(fallback)
+    const pcSearch = counters.pcSearch ?? flyout.pcSearch
+    const found = bot.isMobile ? flyout.mobileSearch : flyout.pcSearch
+    return {
+        counters: {
+            ...counters,
+            pcSearch,
+            pcSearchPlaceholder: !pcSearch && (counters.pcSearchPlaceholder || flyout.pcSearchPlaceholder),
+            mobileSearch: counters.mobileSearch ?? flyout.mobileSearch
+        },
+        source: found ? 'bing-flyout' : source,
+        errorCode: found ? undefined : 'flyout-missing-counter'
     }
 }
 
@@ -54,12 +100,20 @@ export interface SearchQuotas {
 }
 
 export class SearchProgress {
+    private highestBalance?: number
+    private unavailable?: { key: string; attempt: number }
+
     constructor(private readonly bot: BotContext) {}
 
     async getCounters(): Promise<Counters> {
+        return (await this.getObservation()).counters
+    }
+
+    private async getObservation(): Promise<{ counters: Counters; balance: number }> {
         try {
             return await this.readCounters()
         } catch (error) {
+            this.unavailable = undefined
             logSearchDiagnostic(this.bot, this.bot.isMobile, {
                 stage: 'quota',
                 status: 'unavailable',
@@ -71,34 +125,48 @@ export class SearchProgress {
         }
     }
 
-    private async readCounters(): Promise<Counters> {
+    private async readCounters(): Promise<{ counters: Counters; balance: number }> {
         const dashboard = await this.bot.rewards.getDashboardData()
         const balance = dashboard.dashboard.userStatus.availablePoints
         if (this.bot.userData && Number.isFinite(balance)) this.bot.userData.currentPoints = balance
-        const counters = dashboard.dashboard.userStatus.counters
-        let resolved = counters
-        if (counters.pcSearch === undefined || counters.mobileSearch === undefined) {
-            const earnQuota = await this.bot.rewards.getEarnSearchQuota?.(true)
-            resolved = applyEarnSearchQuota(counters, earnQuota)
+        const { counters, source, errorCode } = await resolveSearchCounters(this.bot, dashboard, true)
+        const quota = this.calculateQuotas(counters)[this.bot.isMobile ? 'mobile' : 'desktop']
+        const reason = quota.available
+            ? 'search-counter-read'
+            : !this.bot.isMobile && counters.pcSearchPlaceholder
+              ? 'pc-search-placeholder'
+              : 'missing-or-invalid-search-counter'
+        if (quota.available) {
+            this.unavailable = undefined
+        } else {
+            const key = JSON.stringify([this.bot.currentAccountEmail, this.bot.isMobile, source, reason, errorCode])
+            this.unavailable = { key, attempt: this.unavailable?.key === key ? this.unavailable.attempt + 1 : 1 }
         }
-        const quota = this.calculateQuotas(resolved)[this.bot.isMobile ? 'mobile' : 'desktop']
-        const original = this.bot.isMobile ? counters.mobileSearch : counters.pcSearch
         logSearchDiagnostic(this.bot, this.bot.isMobile, {
             stage: 'quota',
             status: quota.available ? 'available' : 'unavailable',
-            reason: quota.available ? 'search-counter-read' : 'missing-or-invalid-search-counter',
-            source: original !== undefined ? 'dashboard' : resolved !== counters ? 'earn-page' : 'unavailable',
+            reason,
+            source,
+            ...(errorCode && { errorCode }),
+            ...(this.unavailable && { attempt: this.unavailable.attempt }),
             quotaAvailable: quota.available,
             earned: quota.available ? quota.earned : null,
             remaining: quota.available ? quota.remaining : null,
             max: quota.available ? quota.max : null,
             balance: Number.isFinite(balance) ? balance : null
         })
-        return resolved
+        return { counters, balance }
     }
 
     async getMissing(isMobile: boolean): Promise<MissingSearchPoints> {
-        return this.calculateMissing(await this.getCounters(), isMobile)
+        const { counters, balance } = await this.getObservation()
+        const missing = this.calculateMissing(counters, isMobile)
+        // A new high can extend an unknown-quota probe, never establish device credit.
+        if (Number.isFinite(balance)) {
+            missing.balanceIncreased = this.highestBalance !== undefined && balance > this.highestBalance
+            this.highestBalance = Math.max(this.highestBalance ?? balance, balance)
+        }
+        return missing
     }
 
     calculateMissing(counters: Counters, isMobile: boolean): MissingSearchPoints {
@@ -135,6 +203,7 @@ export class SearchProgress {
     }
 
     calculateQuotas(counters: Counters): SearchQuotas {
+        counters = withoutPcPlaceholder(counters)
         const pcCounters = counters.pcSearch ?? []
         const explicitEdgeCounters = pcCounters.filter(counter => this.isEdgeCounter(counter))
         const desktopCounters = explicitEdgeCounters.length

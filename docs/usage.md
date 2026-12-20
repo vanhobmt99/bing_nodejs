@@ -360,6 +360,18 @@ Set these fields inside `searchSettings`.
 - The budget resets for the next account run.
 - Regular/bonus browser submissions allow up to five attempts per query.
 - Browser points checks run every **four searches**, plus a final check.
+- Dashboard and Flyout search counters can provide progress and limits directly or in promotion attributes.
+  The worker checks both key variants when the preferred list is empty or invalid. Earn counters with
+  progress above the limit are ignored independently for each device.
+- A PC counter of `0/0` is a placeholder on the dashboard and Earn page. If the active device still has no
+  counter, the worker checks Bing Flyout when it can match the Rewards account ID. A full quota such as
+  `90/90` still skips desktop searches unless `runOnZeroPoints` is enabled.
+- An unresolved PC placeholder allows a limited search probe even after an earlier same-day completion.
+  During a probe, a new high in the observed balance resets the idle count. Without counter progress or
+  further balance increases, the probe stops after three idle checks. The normal search limits still apply.
+  API mode runs desktop and mobile work sequentially when a planned search quota is unknown.
+- Search totals for each device stay unknown when matching quota counters are unavailable. Account balance
+  observations still appear in the run summary.
 - A crashed Bing tab is replaced in the same session.
 - Crashed optional result visits close their popups and produce a warning.
 - Browser clicks use Ghostclick; scrolling uses the shared mouse-wheel routine.

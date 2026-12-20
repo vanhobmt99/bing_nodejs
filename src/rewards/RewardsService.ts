@@ -8,7 +8,7 @@ import type { WebPoints } from './types/Points'
 import type { EarnSearchQuota, PageSnapshot, ParsedOffer } from './shared/parsers/RewardsPageParser'
 import { URLs } from '../constants/urls'
 import { observeActivityBalance } from './shared/ActivityBalance'
-import { applyEarnSearchQuota } from './shared/search/SearchProgress'
+import { resolveSearchCounters } from './shared/search/SearchProgress'
 
 export default class RewardsService {
     private readonly reads = new Map<boolean, Promise<RewardsState>>()
@@ -91,13 +91,7 @@ export default class RewardsService {
     async getWebPoints(data?: RewardsState): Promise<WebPoints> {
         data ??= await this.getDashboardData()
 
-        if (
-            data.dashboard.userStatus.counters.pcSearch === undefined ||
-            data.dashboard.userStatus.counters.mobileSearch === undefined
-        ) {
-            const earnQuota = await this.getEarnSearchQuota(false)
-            data.dashboard.userStatus.counters = applyEarnSearchQuota(data.dashboard.userStatus.counters, earnQuota)
-        }
+        data.dashboard.userStatus.counters = (await resolveSearchCounters(this.bot, data)).counters
 
         const desktopSearchPoints =
             data.dashboard.userStatus.counters.pcSearch?.reduce(
@@ -159,7 +153,7 @@ export default class RewardsService {
             this.bot.logger.debug(
                 this.bot.isMobile,
                 'SEARCH-QUOTA',
-                `Earn page quota | pc=${quota.pc.progress}/${quota.pc.max}` +
+                `Earn page quota | pc=${quota.pc ? `${quota.pc.progress}/${quota.pc.max}` : 'unknown'}` +
                     ` | mobile=${quota.mobile ? `${quota.mobile.progress}/${quota.mobile.max}` : 'combined'}`
             )
         }

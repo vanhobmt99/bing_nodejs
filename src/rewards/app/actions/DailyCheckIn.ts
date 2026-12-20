@@ -6,6 +6,16 @@ import { isTerminalHttpError } from '../../../network/HttpError'
 import { appOfferId, findAppPromotion, isAppPromotionComplete } from '../AppPromotion'
 import { pointDelta, pointValue } from '../../shared/PointAccounting'
 import { isStreakCompleteToday, readStreak } from '../../shared/Streaks'
+import type { StreakState } from '../../shared/parsers/RewardsPageParser'
+
+const SAIOS_HEADERS: Record<string, string> = {
+    Accept: '*/*',
+    'User-Agent':
+        'Mozilla/5.0 (iPad; CPU iPad OS 26_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Mobile/15E148 Safari/605.1.15 BingSapphire/33.4.440603001',
+    'X-Rewards-AppId': 'SAIOS/33.4.440603001',
+    'X-Rewards-PartnerId': 'startapp',
+    'X-Rewards-Flights': 'rwgobig'
+}
 
 export class DailyCheckIn extends BaseActivity {
     async run(promotion: Promotion): Promise<ActivityResult> {
@@ -20,16 +30,39 @@ export class DailyCheckIn extends BaseActivity {
             return activityResult('skipped', 'already-complete', offerId)
         }
         if (!this.bot.accessTokens.mobile) return activityResult('unconfirmed', 'app-token-unavailable', offerId)
-        const channel = 'SAIOS'
-        const headers = {
-            Accept: '*/*',
-            'User-Agent':
-                'Mozilla/5.0 (iPad; CPU iPad OS 26_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Mobile/15E148 Safari/605.1.15 BingSapphire/33.4.440603001',
-            'X-Rewards-AppId': 'SAIOS/33.4.440603001',
-            'X-Rewards-PartnerId': 'startapp',
-            'X-Rewards-Flights': 'rwgobig'
-        }
 
+        let result = await this.attemptCheckIn(promotion, offerId, 'SAIOS', SAIOS_HEADERS, streak)
+        if (
+            result.status === 'unconfirmed' &&
+            this.bot.appIdentity?.channel === 'SAAndroid' &&
+            this.bot.appIdentity.userAgent
+        ) {
+            this.bot.logger.info(
+                this.bot.isMobile,
+                'DAILY-CHECK-IN',
+                'SAIOS Daily Check-In unconfirmed; rechecking streak before SAAndroid fallback'
+            )
+            await this.bot.utils.wait(2000)
+            const settledStreak = await readStreak(this.bot, 'bing-app', 'DAILY-CHECK-IN')
+            if (this.streakAdvanced(streak, settledStreak)) {
+                return { ...result, status: 'confirmed', reason: 'check-in-streak-verified' }
+            }
+            result = await this.attemptCheckIn(promotion, offerId, 'SAAndroid', {}, settledStreak ?? streak)
+        }
+        return result
+    }
+
+    private streakAdvanced(before: StreakState | undefined, after: StreakState | undefined): boolean {
+        return Boolean(isStreakCompleteToday(after) || (after && before && after.completedDays > before.completedDays))
+    }
+
+    private async attemptCheckIn(
+        promotion: Promotion,
+        offerId: string,
+        channel: 'SAAndroid' | 'SAIOS',
+        headers: Record<string, string>,
+        streak: StreakState | undefined
+    ): Promise<ActivityResult> {
         let beforeBalance: number | null = null
         let before: Promotion = {
             ...promotion,
@@ -46,7 +79,7 @@ export class DailyCheckIn extends BaseActivity {
                 this.bot.logger.warn(
                     this.bot.isMobile,
                     'DAILY-CHECK-IN',
-                    `Daily Check-In absent from iOS baseline; point baseline is unknown | offerId=${offerId}`
+                    `Daily Check-In absent from ${channel} baseline; point baseline is unknown | offerId=${offerId}`
                 )
         } catch (error) {
             this.bot.signal.throwIfAborted()
@@ -54,7 +87,7 @@ export class DailyCheckIn extends BaseActivity {
             this.bot.logger.warn(
                 this.bot.isMobile,
                 'DAILY-CHECK-IN',
-                `Daily Check-In iOS baseline unavailable; point baseline is unknown | message=${error instanceof Error ? error.message : String(error)}`
+                `Daily Check-In ${channel} baseline unavailable; point baseline is unknown | message=${error instanceof Error ? error.message : String(error)}`
             )
         }
         if (isAppPromotionComplete(before)) return activityResult('skipped', 'already-complete', offerId)
@@ -98,7 +131,7 @@ export class DailyCheckIn extends BaseActivity {
                 `Submission uncertain; verifying without resubmitting | ${String(error)}`
             )
         }
-        let result = await this.verifyOffer(before, headers, isLevel3Stub ? 1 : 6, beforeBalance)
+        let result = await this.verifyOffer(before, headers, channel, isLevel3Stub ? 3 : 6, beforeBalance)
 
         const currentBalance = await this.refreshBalance(previousBalance)
         const balanceDelta = pointDelta(previousBalance, currentBalance)
@@ -106,15 +139,12 @@ export class DailyCheckIn extends BaseActivity {
             result = activityResult('confirmed', 'check-in-balance-confirmed', offerId, balanceDelta)
         if (result.status === 'unconfirmed') {
             const afterStreak = await readStreak(this.bot, 'bing-app', 'DAILY-CHECK-IN')
-            if (
-                isStreakCompleteToday(afterStreak) ||
-                (afterStreak && streak && afterStreak.completedDays > streak.completedDays)
-            ) {
+            if (this.streakAdvanced(streak, afterStreak)) {
                 result = { ...result, status: 'confirmed', reason: 'check-in-streak-verified' }
             }
         }
         const summary =
-            `Daily Check-In ${result.status} | type=103 | offerId=${offerId} | reason=${result.reason}` +
+            `Daily Check-In ${result.status} | type=103 | channel=${channel} | offerId=${offerId} | reason=${result.reason}` +
             ` | previousBalance=${previousBalance} | currentBalance=${currentBalance ?? 'unknown'}` +
             ` | balanceDelta=${balanceDelta ?? 'unknown'}` +
             ` | pointsGained=${result.pointsKnown === false ? 'unknown' : result.pointsGained}`
@@ -132,7 +162,7 @@ export class DailyCheckIn extends BaseActivity {
                 const balance = await this.bot.rewards.getCurrentPoints()
                 this.bot.signal.throwIfAborted()
                 currentBalance = pointValue(balance) ?? currentBalance
-                if (previousBalance === null || (pointDelta(previousBalance, currentBalance) ?? 0) >= 10) break
+                if (previousBalance === null || (pointDelta(previousBalance, currentBalance) ?? 0) >= 5) break
             } catch (error) {
                 this.bot.signal.throwIfAborted()
                 if (isTerminalHttpError(error)) throw error
@@ -150,11 +180,12 @@ export class DailyCheckIn extends BaseActivity {
     private async verifyOffer(
         promotion: Promotion,
         headers: Record<string, string>,
+        channel: 'SAAndroid' | 'SAIOS',
         maxAttempts: number,
         beforeBalance: number | null
     ): Promise<ActivityResult> {
         try {
-            return await this.bot.appPlatform.verifyActivity(promotion, headers, 'SAIOS', {
+            return await this.bot.appPlatform.verifyActivity(promotion, headers, channel, {
                 maxAttempts,
                 beforeBalance,
                 delayMs: 2000

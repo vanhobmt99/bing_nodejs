@@ -1,4 +1,5 @@
 import { waitBeforeSearch } from './SearchDelay'
+import { queryFingerprint } from '../query/QueryQuality'
 
 import type { BasePromotion, RewardsDashboard } from '../../types/RewardsState'
 import type { BotContext } from '../../../core/BotContext'
@@ -58,6 +59,8 @@ export async function runSearchOnBingQueries(
         if (attempted.has(query)) continue
         try {
             attempted.add(query)
+            const key = queryFingerprint(query)
+            if (key) bot.usedSearchQueries?.add(key)
             bot.logger.info(
                 bot.isMobile,
                 'SEARCH-ON-BING',

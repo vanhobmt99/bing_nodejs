@@ -84,7 +84,7 @@ export interface EarnSearchQuotaCounter {
 }
 
 export interface EarnSearchQuota {
-    pc: EarnSearchQuotaCounter
+    pc: EarnSearchQuotaCounter | null
     mobile: EarnSearchQuotaCounter | null
 }
 
@@ -189,19 +189,17 @@ export default class RewardsPageParser {
     }
 
     private parseSearchQuota(combined: string): EarnSearchQuota | null {
-        let result: EarnSearchQuota | null = null
+        let pc: EarnSearchQuotaCounter | null = null
+        let mobile: EarnSearchQuotaCounter | null = null
         for (const carrier of this.flight.extractObjects(combined, '"pointsCounters"')) {
             const counters = carrier.pointsCounters as Record<string, unknown> | null | undefined
             if (!counters || typeof counters !== 'object') continue
-            const pc = this.parseSearchQuotaCounter(counters.pc)
-            if (pc) {
-                result = {
-                    pc,
-                    mobile: this.parseSearchQuotaCounter(counters.mobile)
-                }
-            }
+            // Separate page fragments can carry a usable counter for just one device.
+            const desktop = this.parseSearchQuotaCounter(counters.pc)
+            if (desktop && (desktop.max > 0 || !pc)) pc = desktop
+            mobile = this.parseSearchQuotaCounter(counters.mobile) ?? mobile
         }
-        return result
+        return pc || mobile ? { pc, mobile } : null
     }
 
     private parseSearchQuotaCounter(value: unknown): EarnSearchQuotaCounter | null {
@@ -211,7 +209,7 @@ export default class RewardsPageParser {
         const progress = pointValue(counter.progress)
         const originalMax = pointValue(counter.originalMax ?? counter.max)
         if (max === null || progress === null || originalMax === null) return null
-        if (max < 0 || progress < 0 || originalMax < 0) return null
+        if (progress > max) return null
         return { max, progress, originalMax }
     }
 
@@ -407,7 +405,7 @@ export default class RewardsPageParser {
                     const totalDays = pointValue(act.daysMax) ?? 7
                     const isEnabled = act.display === true || act.isInProgress === true
                     const todaySetComplete = this.bot.accountState?.todayStreakComplete === true
-                    const pcProgress = searchQuota?.pc.progress ?? 0
+                    const pcProgress = searchQuota?.pc?.progress ?? 0
                     const mobileProgress = searchQuota?.mobile?.progress ?? 0
                     let isCurrentDayCompleted = act.isCompleted === true
                     if (!isCurrentDayCompleted && completedDays > 0) {

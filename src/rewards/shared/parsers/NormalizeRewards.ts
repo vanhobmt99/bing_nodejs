@@ -101,30 +101,28 @@ function normalizeCounters(value: unknown): Counters {
     const counters = record(value)
     const read = (value: unknown): BasePromotion[] | undefined => {
         if (!Array.isArray(value)) return undefined
-        if (
-            value.some(
-                item =>
-                    pointValue(record(item).pointProgress) === null ||
-                    pointValue(record(item).pointProgressMax) === null ||
-                    Number(record(item).pointProgress) > Number(record(item).pointProgressMax)
+        const normalized: BasePromotion[] = []
+        for (const [i, item] of value.entries()) {
+            const raw = record(item)
+            const counter = normalizePromotion({ ...raw, name: text(raw.name) || `counter-${i}` })
+            if (
+                !counter?.pointProgressKnown ||
+                !counter.pointProgressMaxKnown ||
+                counter.pointProgress > counter.pointProgressMax
             )
-        )
-            return undefined
-
-        return value
-            .map((item, i) => {
-                const counter = record(item)
-                return normalizePromotion({ ...counter, name: text(counter.name) || `counter-${i}` })
-            })
-            .filter((p): p is BasePromotion => p !== null)
+                return undefined
+            normalized.push(counter)
+        }
+        return normalized
     }
     const readSearch = (value: unknown): BasePromotion[] | undefined => {
         const normalized = read(value)
         return normalized?.length ? normalized : undefined
     }
+    const pc = readSearch(counters.pcSearch)
     return {
-        pcSearch: readSearch(counters.pcSearch ?? counters.PCSearch),
-        mobileSearch: readSearch(counters.mobileSearch ?? counters.MobileSearch),
+        pcSearch: pc?.some(counter => counter.pointProgressMax > 0) ? pc : (readSearch(counters.PCSearch) ?? pc),
+        mobileSearch: readSearch(counters.mobileSearch) ?? readSearch(counters.MobileSearch),
         activityAndQuiz: read(counters.activityAndQuiz ?? counters.ActivityAndQuiz),
         dailyPoint: read(counters.dailyPoint ?? counters.DailyPoint)
     }

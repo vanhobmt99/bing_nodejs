@@ -381,6 +381,7 @@ test('search_completion records verified quota completion, skips zero-point unve
 
     const email = 'tracking@example.test'
     const localDate = '11/24/2026'
+    let accountBalance = 100
 
     const makeSearchBot = () => ({
         currentAccountEmail: email,
@@ -401,7 +402,7 @@ test('search_completion records verified quota completion, skips zero-point unve
         rewards: {
             getEarnSearchQuota: async () => null,
             getDashboardData: async () => ({
-                dashboard: { userStatus: { availablePoints: 100, counters: {} } }
+                dashboard: { userStatus: { availablePoints: accountBalance, counters: {} } }
             })
         },
         logger: { debug() {}, info() {}, warn() {}, error() {}, success() {}, event() {} },
@@ -435,11 +436,13 @@ test('search_completion records verified quota completion, skips zero-point unve
     assert.equal(planWhenUnavailable.doMobile, false)
     assert.equal(planWhenUnavailable.doDesktop, false)
 
-    // ApiSearch zero-point unverified probe must NOT mark search completed.
+    // ApiSearch cannot verify device points or completion from account balance alone.
     const probeEmail = 'probe-zero@example.test'
+    const searchResults = []
     const apiBot = {
         ...makeSearchBot(),
-        currentAccountEmail: probeEmail
+        currentAccountEmail: probeEmail,
+        recordActivity: (name, result) => searchResults.push({ name, ...result })
     }
     const apiSearch = new ApiSearch(apiBot)
     apiSearch.searchProgress.getMissing = async () => ({
@@ -452,7 +455,7 @@ test('search_completion records verified quota completion, skips zero-point unve
     apiSearch.searchApi.report = async () => ({
         ig: 'test-ig',
         acknowledged: true,
-        balance: 100,
+        balance: accountBalance,
         searchPointsEarned: null,
         searchPointsLimit: null
     })
@@ -466,8 +469,39 @@ test('search_completion records verified quota completion, skips zero-point unve
     SearchQueryQueue.prototype.next = async () => ({ text: `probe query ${++qIdx}`, source: 'local' })
     try {
         const gained = await apiSearch.search(true)
-        assert.equal(gained, 0)
+        assert.equal(gained, null)
         assert.equal(isSearchCompleted(sessionDir, probeEmail, true, localDate), false)
+
+        // The account earns points elsewhere while the device quota stays unavailable.
+        const report = apiSearch.searchApi.report
+        apiSearch.searchApi.report = async () => {
+            accountBalance = 105
+            return report()
+        }
+        assert.equal(await apiSearch.search(true), null)
+        assert.equal(apiBot.userData.currentPoints, 105)
+        assert.equal(searchResults.at(-1).status, 'unconfirmed')
+        assert.equal(searchResults.at(-1).pointsKnown, false)
+        assert.equal(isSearchCompleted(sessionDir, probeEmail, true, localDate), false)
+
+        // Matching device counters can still verify earned points and quota completion.
+        let mobilePoints = 0
+        apiSearch.searchProgress.getMissing = async () => ({
+            available: true,
+            earnedPoints: mobilePoints,
+            counterKey: 'mobile-fixture',
+            edgePoints: 0,
+            desktopPoints: 0,
+            mobilePoints: 5 - mobilePoints,
+            totalPoints: 5 - mobilePoints
+        })
+        apiSearch.searchApi.report = async () => {
+            mobilePoints = 5
+            return report()
+        }
+        assert.equal(await apiSearch.search(true), 5)
+        assert.equal(searchResults.at(-1).status, 'confirmed')
+        assert.equal(isSearchCompleted(sessionDir, probeEmail, true, localDate), true)
     } finally {
         SearchQueryQueue.prototype.prepare = originalPrepare
         SearchQueryQueue.prototype.next = originalNext
@@ -1074,4 +1108,214 @@ test('EdgeBrowsing falls back to regular browser identity when app-profile /earn
     const alreadyActiveOutcome = await edge.activate({ dashboard: {} })
     assert.equal(alreadyActiveOutcome.status, 'already-active')
     assert.equal(alreadyActiveOutcome.reason, 'already-active')
+})
+
+test('ApiSearch unknown-quota probe runs cooldown recovery before stopping when searchDelay is enabled', async t => {
+    const { ApiSearch } = await import('../dist/rewards/api/search/ApiSearch.js')
+    const { SearchQueryQueue } = await import('../dist/rewards/shared/query/SearchQueryQueue.js')
+
+    const makeProbeBot = () => {
+        const waits = []
+        const activities = []
+        const bot = {
+            isMobile: true,
+            signal: new AbortController().signal,
+            config: {
+                sessionPath: '',
+                globalTimeout: 5000,
+                searchSettings: { runOnZeroPoints: false, searchDelay: { min: 10, max: 20 } }
+            },
+            userData: { currentPoints: 100, timezone: 'Asia/Ho_Chi_Minh' },
+            utils: {
+                formatDate: () => '12/19/2026',
+                randomDelay: () => 10,
+                randomNumber: () => 70000,
+                wait: async ms => waits.push(ms)
+            },
+            browser: { userAgentManager: { isRealEdge: () => false } },
+            rewards: {
+                getEarnSearchQuota: async () => null,
+                getDashboardData: async () => ({
+                    dashboard: { userStatus: { availablePoints: bot.userData.currentPoints, counters: {} } }
+                })
+            },
+            logger: { debug() {}, info() {}, warn() {}, error() {}, success() {}, event() {} },
+            recordActivity: (name, result) => activities.push({ name, result })
+        }
+        return { bot, waits, activities }
+    }
+
+    t.mock.method(SearchQueryQueue.prototype, 'prepare', async () => 20)
+    t.mock.method(SearchQueryQueue.prototype, 'next', async () => ({ text: 'probe query', source: 'local' }))
+
+    // Case 1: Initial cooldown (0 pts on searches 1..3), then earns after 1 cooldown pause.
+    const initialCooldown = makeProbeBot()
+    const search1 = new ApiSearch(initialCooldown.bot)
+    let call1 = 0
+    t.mock.method(search1.searchApi, 'report', async () => {
+        call1++
+        // Calls 1..3 stagnant (cooldown), then calls 4..5 credit +3 each, then exhausts probe after cooldowns.
+        if (call1 === 4 || call1 === 5) initialCooldown.bot.userData.currentPoints += 3
+        return { ig: 'fixture', balance: initialCooldown.bot.userData.currentPoints }
+    })
+    assert.equal(await search1.search(true), null)
+    assert.ok(call1 > 5, `Expected search to resume past initial 3-search cooldown (calls=${call1})`)
+    assert.ok(
+        initialCooldown.waits.some(ms => ms === 70000),
+        'Expected cooldown recovery wait to run'
+    )
+    assert.equal(initialCooldown.bot.userData.currentPoints, 106)
+    assert.equal(initialCooldown.activities.at(-1).result.pointsKnown, false)
+
+    // Case 2: Zero points genuinely available -> runs 1 initial cooldown check, then stops cleanly at 6 searches.
+    const emptyProbe = makeProbeBot()
+    const search2 = new ApiSearch(emptyProbe.bot)
+    const report2 = t.mock.method(search2.searchApi, 'report', async () => ({ ig: 'fixture', balance: 100 }))
+    assert.equal(await search2.search(true), null)
+    assert.equal(report2.mock.callCount(), 6)
+    assert.equal(emptyProbe.waits.filter(ms => ms === 70000).length, 1)
+})
+
+test('DailyCheckIn retries Level 3 stub verification and falls back to SAAndroid when SAIOS is unconfirmed', async () => {
+    const { DailyCheckIn } = await import('../dist/rewards/app/actions/DailyCheckIn.js')
+
+    const submittedChannels = []
+    const verifyCalls = []
+    const promotion = {
+        name: 'gamification_sapphire_dailycheckin',
+        attributes: {
+            offerid: 'gamification_sapphire_dailycheckin',
+            type: 'checkin',
+            max: '0',
+            last_updated: '0001-01-01T00:00:00Z'
+        }
+    }
+
+    let balance = 500
+    const bot = {
+        isMobile: true,
+        signal: new AbortController().signal,
+        accessTokens: { mobile: 'token' },
+        appIdentity: { channel: 'SAAndroid', userAgent: 'BingApp/34.5' },
+        userData: { geoLocale: 'VN', timezone: 'Asia/Ho_Chi_Minh', currentPoints: 500 },
+        utils: {
+            formatDate: ts => new Date(ts).toISOString().slice(0, 10),
+            wait: async () => undefined
+        },
+        rewards: {
+            refreshEarnSnapshot: async () => ({ streaks: [] }),
+            getCurrentPoints: async () => balance
+        },
+        appPlatform: {
+            getDashboard: async () => ({
+                code: 0,
+                response: { balance, promotions: [promotion] }
+            }),
+            submitActivity: async payload => {
+                submittedChannels.push(payload.channel)
+                if (payload.channel === 'SAAndroid') balance = 510
+                return { status: 200, data: { code: 0, response: { balance } }, previousBalance: 500 }
+            },
+            verifyActivity: async (_promo, _headers, channel, options) => {
+                verifyCalls.push({ channel, maxAttempts: options.maxAttempts })
+                if (channel === 'SAAndroid') {
+                    return {
+                        status: 'confirmed',
+                        reason: 'offer-progress-verified',
+                        pointsGained: 10,
+                        pointsKnown: true
+                    }
+                }
+                return {
+                    status: 'unconfirmed',
+                    reason: 'offer-progress-unchanged',
+                    pointsGained: 0,
+                    pointsKnown: false
+                }
+            }
+        },
+        logger: { debug() {}, info() {}, warn() {}, error() {} }
+    }
+
+    const result = await new DailyCheckIn(bot).run(promotion)
+    assert.deepEqual(submittedChannels, ['SAIOS', 'SAAndroid'])
+    assert.equal(verifyCalls[0].channel, 'SAIOS')
+    assert.equal(verifyCalls[0].maxAttempts, 3)
+    assert.equal(result.status, 'confirmed')
+    assert.equal(result.pointsGained, 10)
+})
+
+test('SearchQueryQueue deduplicates topics and queries across Desktop and Mobile within an account run', async () => {
+    const { SearchQueryQueue } = await import('../dist/rewards/shared/query/SearchQueryQueue.js')
+
+    const bot = {
+        isMobile: false,
+        usedSearchTopics: new Set(),
+        usedSearchQueries: new Set(),
+        accountLocale: { language: 'vi', country: 'VN', locale: 'vi-VN' },
+        userData: { langCode: 'vi', geoLocale: 'VN' },
+        config: {
+            searchSettings: {
+                useAccountLocale: true,
+                clusterSearch: true,
+                queryEngines: ['google', 'wikipedia']
+            }
+        },
+        logger: { debug() {}, info() {}, warn() {}, error() {} }
+    }
+
+    const staticTopics = [
+        { text: 'ket qua bong da hom nay', source: 'rss.googleTrends.local' },
+        { text: 'cau lac bo bong da al-nassr', source: 'rss.googleTrends.local' },
+        { text: 'dau diesel', source: 'rss.googleTrends.local' }
+    ]
+    const makeCore = () => ({
+        getTopics: async forceRefresh =>
+            forceRefresh ? [{ text: 'Wikipedia bai moi', source: 'wikirandom' }] : staticTopics,
+        getCluster: async main => [
+            { ...main, topic: main, locale: { mode: 'account', language: 'vi', country: 'VN' } },
+            {
+                text: `${main.text} moi nhat`,
+                source: 'bing.suggestions',
+                topic: main,
+                locale: { mode: 'account', language: 'vi', country: 'VN' }
+            }
+        ]
+    })
+
+    // Desktop consumes the first 2 topics (3 emitted queries; 4th query in cluster 2 is left un-emitted).
+    const desktopQueue = new SearchQueryQueue(bot, makeCore())
+    await desktopQueue.prepare()
+    const desktopEmitted = [
+        (await desktopQueue.next()).text,
+        (await desktopQueue.next()).text,
+        (await desktopQueue.next()).text
+    ]
+    assert.deepEqual(desktopEmitted, [
+        'ket qua bong da hom nay',
+        'ket qua bong da hom nay moi nhat',
+        'cau lac bo bong da al-nassr'
+    ])
+
+    // Mobile starts a brand-new SearchQueryQueue sharing BotContext: zero overlap with Desktop!
+    bot.isMobile = true
+    const mobileQueue = new SearchQueryQueue(bot, makeCore())
+    await mobileQueue.prepare()
+    const mobileEmitted = [
+        (await mobileQueue.next()).text,
+        (await mobileQueue.next()).text,
+        (await mobileQueue.next()).text,
+        (await mobileQueue.next()).text
+    ]
+    assert.equal(
+        mobileEmitted.some(q => desktopEmitted.includes(q)),
+        false,
+        `Mobile emitted duplicate Desktop query: ${JSON.stringify(mobileEmitted)}`
+    )
+    assert.deepEqual(mobileEmitted, [
+        'dau diesel',
+        'dau diesel moi nhat',
+        'Wikipedia bai moi',
+        'Wikipedia bai moi moi nhat'
+    ])
 })

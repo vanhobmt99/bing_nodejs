@@ -29,6 +29,8 @@ export class AccountRunner {
         this.bot.cookies = { mobile: [], desktop: [] }
         this.bot.resetRewardsPageStates()
         this.bot.searchTopicsCache = null
+        this.bot.usedSearchTopics?.clear()
+        this.bot.usedSearchQueries?.clear()
         this.bot.attemptedPunchcardChildren.clear()
         this.bot.rewards.reset()
 

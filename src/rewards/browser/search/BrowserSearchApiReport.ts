@@ -6,6 +6,7 @@ import { BaseActivity } from '../../shared/activities/BaseActivity'
 import { creditedPoints, findPointOffer } from '../../shared/PointAccounting'
 import { isPromotionComplete } from '../../shared/PromotionEligibility'
 import { QueryEngine } from '../../shared/query/QueryEngine'
+import { queryFingerprint } from '../../shared/query/QueryQuality'
 import type { RewardsState } from '../../types/RewardsState'
 import { SearchProgress } from '../../shared/search/SearchProgress'
 import type { StreakState } from '../../shared/parsers/RewardsPageParser'
@@ -49,8 +50,15 @@ export class BrowserSearchApiReport extends BaseActivity {
                 return 0
             }
             const topics = await new QueryEngine(this.bot).getTopics()
-            const query = topics[Math.floor(Math.random() * topics.length)]?.text
+            const unusedTopics = topics.filter(topic => {
+                const key = queryFingerprint(topic.text)
+                return key.length > 0 && !this.bot.usedSearchQueries?.has(key)
+            })
+            const pool = unusedTopics.length ? unusedTopics : topics
+            const query = pool[Math.floor(Math.random() * pool.length)]?.text
             if (!query) throw new Error('No search query is available')
+            const reportQueryKey = queryFingerprint(query)
+            if (reportQueryKey) this.bot.usedSearchQueries?.add(reportQueryKey)
             const knownBalance = this.bot.userData.currentPoints
             before = await this.readState()
             if (before && before.dashboard.userStatus.availablePoints < knownBalance) {

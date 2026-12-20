@@ -4,7 +4,8 @@ import { mapApiDashboard, mapFlyoutDashboard } from './DashboardMapper'
 import type { Page } from 'patchright'
 import type { BotContext } from '../../../core/BotContext'
 import { URLs } from '../../../constants/urls'
-import type { RewardsState } from '../../types/RewardsState'
+import type { Counters, RewardsState } from '../../types/RewardsState'
+import type { RewardsFlyoutData } from './FlyoutTypes'
 import type { AccountDataSource } from '../../types/DataSource'
 import { buildCookieHeader } from '../../../network/CookieUtils'
 import { mergeRequestHeaders } from '../../../network/HttpClient'
@@ -119,12 +120,30 @@ export class AccountData implements AccountDataSource {
         }
     }
 
-    private async fetchDashboard<T>(
+    async getFlyoutSearchCounters(ruid: string): Promise<Counters | null> {
+        try {
+            // A supplemental read must not replace the primary dashboard's balance or activity state.
+            const response = await this.requestDashboard<RewardsFlyoutData>(
+                URLs.bing.rewardsFlyoutUserInfo,
+                'node-http',
+                Date.now() + browserTimeout(this.bot)
+            )
+            const flyout = mapFlyoutDashboard(response.data)
+            if (!ruid || flyout.profile.ruid !== ruid) return null
+            return flyout.dashboard.userStatus.counters
+        } catch (error) {
+            this.bot.signal.throwIfAborted()
+            if (isTerminalHttpError(error)) throw error
+            this.bot.logger.debug(this.bot.isMobile, 'SEARCH-QUOTA', 'Bing flyout counters unavailable')
+            return null
+        }
+    }
+
+    private async requestDashboard<T>(
         url: string,
-        map: (payload: T) => RewardsState,
         via: UserDataTransport,
         deadline: number
-    ): Promise<RewardsState> {
+    ): Promise<BrowserRequestResponse<T>> {
         if (via === 'node-http' && this.bot.activePage) await this.synchronizeWithDeadline(deadline)
         this.bot.signal.throwIfAborted()
         const origin = new URL(url).origin
@@ -173,7 +192,16 @@ export class AccountData implements AccountDataSource {
             throw new HttpError(response.status, response)
         }
         this.rejectHtmlResponse(response.data, response.status)
+        return response
+    }
 
+    private async fetchDashboard<T>(
+        url: string,
+        map: (payload: T) => RewardsState,
+        via: UserDataTransport,
+        deadline: number
+    ): Promise<RewardsState> {
+        const response = await this.requestDashboard<T>(url, via, deadline)
         const data = map(response.data)
         data.account = mergeAccountInfo(data.account, this.bot.reactSnapshot?.account)
         data.dashboard.userStatus.level ??= data.account.level

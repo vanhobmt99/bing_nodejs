@@ -5,11 +5,7 @@ import { formatSearchQuery } from '../../shared/query/QueryContext'
 import { BaseActivity } from '../../shared/activities/BaseActivity'
 import { BonusTracker } from '../../shared/search/BonusTracker'
 import { SearchProgress } from '../../shared/search/SearchProgress'
-import {
-    hasReachedMinimumSearchCap,
-    searchStagnantLimit,
-    shouldCacheSearchCompletion
-} from '../../browser/search/BrowserSearch'
+import { searchStagnantLimit } from '../../browser/search/BrowserSearch'
 import { markSearchCompleted } from '../../../session/SessionStore'
 import { BingSearchApi } from './BingSearchApi'
 
@@ -39,7 +35,7 @@ export class ApiSearch extends BaseActivity {
                 this.bot.logger.info(
                     isMobile,
                     'SEARCH-BING',
-                    `Search quota unavailable from API; probing until balance stops increasing (${stagnantLimit} stagnant limit)`
+                    `Search quota unavailable from API; probing for search counter progress (${stagnantLimit} stagnant limit)`
                 )
             }
             const zeroPointRun =
@@ -51,7 +47,6 @@ export class ApiSearch extends BaseActivity {
             }
             let remainingPoints: number | string = quotaAvailable ? missing.totalPoints : 'unknown'
             let previousQuota = missing
-            let previousBalance = startBalance
 
             const queryQueue = new SearchQueryQueue(this.bot)
             const topicCount = await queryQueue.prepare()
@@ -66,6 +61,7 @@ export class ApiSearch extends BaseActivity {
             let lastEarned: number | null = null
             let searchesSinceMeasurement = 0
             let cumulativeGained = 0
+            let probeBalanceIncreases = 0
             let cooldownPauses = 0
 
             while (performed < MAX_SEARCHES) {
@@ -105,6 +101,7 @@ export class ApiSearch extends BaseActivity {
 
                 let dashboardProgress: number | null = null
                 let dashboardChecked = false
+                let probeBalanceIncreased = false
                 let measuredSearches = 0
                 const shouldRefreshDashboard =
                     performed === 1 ||
@@ -117,24 +114,17 @@ export class ApiSearch extends BaseActivity {
                 if (shouldRefreshDashboard) {
                     try {
                         const updated = await this.searchProgress.getMissing(isMobile)
-                        if (updated.available !== false && previousQuota.available !== false) {
+                        if (updated.available !== false) {
                             dashboardProgress = this.searchProgress.gained(previousQuota, updated)
                             gained = dashboardProgress
                             previousQuota = updated
                             remainingPoints = updated.totalPoints
-                            dashboardChecked = dashboardProgress !== null
+                            dashboardChecked = true
+                            stagnantLimit = searchStagnantLimit(true)
                             measuredSearches = searchesSinceMeasurement
                             searchesSinceMeasurement = 0
-                        } else {
-                            const data = await this.bot.rewards.getDashboardData()
-                            const currentBalance = Number(data.dashboard.userStatus.availablePoints ?? previousBalance)
-                            this.bot.userData.currentPoints = currentBalance
-                            const balanceDelta = Math.max(0, currentBalance - previousBalance)
-                            previousBalance = currentBalance
-                            dashboardProgress = balanceDelta
-                            gained = balanceDelta
-                            measuredSearches = searchesSinceMeasurement
-                            searchesSinceMeasurement = 0
+                        } else if (previousQuota.available === false && updated.balanceIncreased) {
+                            probeBalanceIncreased = true
                         }
                     } catch (error) {
                         this.bot.signal.throwIfAborted()
@@ -157,7 +147,7 @@ export class ApiSearch extends BaseActivity {
                 if (searchProgress > 0) {
                     stagnant = 0
                     cumulativeGained += searchProgress
-                    stagnantLimit = searchStagnantLimit(quotaAvailable, cumulativeGained)
+                    stagnantLimit = searchStagnantLimit(previousQuota.available !== false, cumulativeGained)
                     this.bot.logger.success(
                         isMobile,
                         'SEARCH-BING',
@@ -165,6 +155,14 @@ export class ApiSearch extends BaseActivity {
                             ` | currentBalance=${this.bot.userData.currentPoints} | query="${query}"` +
                             ` | searchesMeasured=${measuredSearches} | searchCounterIncrease=${responseProgress}` +
                             ` | remaining=${remainingPoints} | searchPts=${cap}`
+                    )
+                } else if (probeBalanceIncreased) {
+                    stagnant = 0
+                    probeBalanceIncreases++
+                    this.bot.logger.info(
+                        isMobile,
+                        'SEARCH-BING',
+                        'Balance increased during probe | device credit unknown'
                     )
                 } else {
                     stagnant++
@@ -186,6 +184,29 @@ export class ApiSearch extends BaseActivity {
                     break
                 }
 
+                const hasObservedProgress = cumulativeGained > 0 || probeBalanceIncreases > 0
+                const maxCooldownPauses = hasObservedProgress ? 3 : 1
+                const cooldownReason = hasObservedProgress
+                    ? `No credit for ${stagnant} checks after ${
+                          cumulativeGained > 0
+                              ? `earning ${cumulativeGained} pts`
+                              : `${probeBalanceIncreases} balance-increasing probe(s)`
+                      } (${cooldownPauses + 1}/${maxCooldownPauses})`
+                    : `No initial credit after ${stagnant} searches (${cooldownPauses + 1}/${maxCooldownPauses})`
+
+                if (
+                    stagnant > 0 &&
+                    stagnant % 3 === 0 &&
+                    cooldownPauses < maxCooldownPauses &&
+                    (await waitForSearchCooldownRecovery(this.bot, isMobile, 'SEARCH-BING', cooldownReason))
+                ) {
+                    cooldownPauses++
+                    stagnantLimit = hasObservedProgress
+                        ? Math.max(stagnantLimit, searchStagnantLimit(true))
+                        : Math.max(stagnantLimit, stagnant + 3)
+                    continue
+                }
+
                 if (stagnant >= stagnantLimit) {
                     this.bot.logger.warn(
                         isMobile,
@@ -195,47 +216,19 @@ export class ApiSearch extends BaseActivity {
                     break
                 }
 
-                if (
-                    cumulativeGained > 0 &&
-                    stagnant > 0 &&
-                    stagnant % 3 === 0 &&
-                    cooldownPauses < 3 &&
-                    (await waitForSearchCooldownRecovery(
-                        this.bot,
-                        isMobile,
-                        'SEARCH-BING',
-                        `No credit for ${stagnant} checks after earning ${cumulativeGained} pts (${cooldownPauses + 1}/3)`
-                    ))
-                ) {
-                    cooldownPauses++
-                    continue
-                }
-
                 await waitBeforeSearch(this.bot, isMobile)
             }
 
             const finalQuota = await this.searchProgress.getMissing(isMobile)
-            const boundedCompleted = shouldCacheSearchCompletion(quotaAvailable, stagnant, stagnantLimit)
+            const probeExhausted = finalQuota.available === false && stagnant >= stagnantLimit
             const quotaVerifiedComplete = finalQuota.available !== false && finalQuota.totalPoints <= 0
-            const completed =
-                finalQuota.available !== false
-                    ? quotaVerifiedComplete || (zeroPointRun && performed > 0)
-                    : boundedCompleted
-            const totalGained =
-                this.searchProgress.gained(missing, finalQuota) ??
-                (!quotaAvailable ? Math.max(0, Number(this.bot.userData.currentPoints ?? 0) - startBalance) : null)
-            if (quotaVerifiedComplete || (boundedCompleted && hasReachedMinimumSearchCap(isMobile, totalGained))) {
+            const completed = quotaVerifiedComplete || (finalQuota.available !== false && zeroPointRun && performed > 0)
+            const totalGained = this.searchProgress.gained(missing, finalQuota)
+            if (quotaVerifiedComplete) {
                 const email = this.bot.currentAccountEmail
                 if (email && this.bot.config.sessionPath) {
                     const localDate = this.bot.utils.formatDate(Date.now(), this.bot.userData.timezone)
                     markSearchCompleted(this.bot.config.sessionPath, email, isMobile, localDate)
-                    if (boundedCompleted) {
-                        this.bot.logger.info(
-                            isMobile,
-                            'SEARCH-BING',
-                            `No points after ${stagnantLimit} probes; cached ${isMobile ? 'mobile' : 'desktop'} search as complete for today`
-                        )
-                    }
                 }
             }
             this.bot.recordActivity(
@@ -244,10 +237,10 @@ export class ApiSearch extends BaseActivity {
                     completed ? 'confirmed' : 'unconfirmed',
                     zeroPointRun && performed > 0
                         ? 'bounded-zero-point-run'
-                        : boundedCompleted
-                          ? 'bounded-quota-probe'
-                          : completed
-                            ? 'quota-complete'
+                        : quotaVerifiedComplete
+                          ? 'quota-complete'
+                          : probeExhausted
+                            ? 'bounded-quota-probe'
                             : 'quota-incomplete',
                     undefined,
                     totalGained

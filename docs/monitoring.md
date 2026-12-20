@@ -229,7 +229,17 @@ The Cloud metrics configuration remains usable without the logs overlay or Loki 
 
 For a custom Node.js deployment, run Alloy with `monitoring/alloy/logs.alloy`, mount the project's `diagnostics` directory at `/var/log/rewards`, and set `REWARDS_DEPLOYMENT`, `LOKI_URL`, `LOKI_USERNAME`, and `LOKI_TOKEN`. The last two may be empty for a local Loki instance with authentication disabled.
 
-The diagnostic outcome distinguishes a verified completed quota from an unknown-quota probe that stopped without credit (`quota-probe-no-credit`). Existing Rewards behavior is unchanged: normal runs can continue after unverified sign-in, and legacy activity summaries can still mark bounded probes confirmed. The diagnostic log makes both conditions explicit; it does not establish why Microsoft withheld credit.
+The diagnostic outcome distinguishes a verified completed quota from a search probe that ended with the quota still unknown
+(`quota-probe-unverified`). A probe with an unknown quota leaves device credit unknown and the search activity unconfirmed.
+Quota events with `source=bing-flyout` use supplemental counters matched to the same Rewards account. A balance
+increase can extend a probe but cannot confirm device credit or mark the daily quota complete.
+
+For desktop quota reads, `reason=pc-search-placeholder` means the worker saw a `0/0` counter and found
+no usable replacement. The `errorCode` field explains whether Flyout lacked an account ID for matching
+(`flyout-missing-account-id`), was already the primary source (`flyout-already-read`), could not return
+data for the same account (`flyout-unavailable`), or had no usable device counter (`flyout-missing-counter`).
+Each quota tracker logs the first unavailable reading at warning level. Repeated readings with the same
+cause use debug level and remain in the tracked diagnostic log with an increasing `attempt` number.
 
 ## Troubleshooting
 

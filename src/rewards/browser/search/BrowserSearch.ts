@@ -34,10 +34,6 @@ export function searchStagnantLimit(quotaAvailable: boolean, pointsGained = 0): 
     return quotaAvailable || pointsGained > 0 ? POINTS_STAGNANT_LIMIT : UNKNOWN_QUOTA_STAGNANT_LIMIT
 }
 
-export function shouldCacheSearchCompletion(quotaAvailable: boolean, stagnant: number, stagnantLimit: number): boolean {
-    return !quotaAvailable && stagnant >= stagnantLimit
-}
-
 export function hasReachedMinimumSearchCap(isMobile: boolean, totalGained: number | null): boolean {
     if (totalGained === null) return false
     return totalGained >= (isMobile ? MIN_MOBILE_SEARCH_CAP_POINTS : MIN_DESKTOP_SEARCH_CAP_POINTS)
@@ -71,25 +67,13 @@ export class BrowserSearch extends BaseActivity {
         try {
             const stats = await this.runSearchSession(page, isMobile, tracker)
 
-            const boundedCompleted = shouldCacheSearchCompletion(
-                tracker.quotaAvailable,
-                stats.stagnant,
-                tracker.stagnantLimit
-            )
-            const shouldPersistCompletion =
-                tracker.quotaComplete() || (boundedCompleted && hasReachedMinimumSearchCap(isMobile, stats.totalGained))
-            if (shouldPersistCompletion) {
+            const probeExhausted = !tracker.quotaAvailable && stats.stagnant >= tracker.stagnantLimit
+            const quotaComplete = tracker.quotaComplete()
+            if (quotaComplete) {
                 const email = this.bot.currentAccountEmail
                 if (email && this.bot.config.sessionPath) {
                     const localDate = this.bot.utils.formatDate(Date.now(), this.bot.userData.timezone)
                     markSearchCompleted(this.bot.config.sessionPath, email, isMobile, localDate)
-                    if (boundedCompleted) {
-                        this.bot.logger.info(
-                            isMobile,
-                            tracker.context,
-                            `No points after ${tracker.stagnantLimit} probes; cached ${isMobile ? 'mobile' : 'desktop'} search as complete for today`
-                        )
-                    }
                 }
             }
 
@@ -101,19 +85,14 @@ export class BrowserSearch extends BaseActivity {
                 )
             }
 
-            const completed =
-                tracker.quotaComplete() || boundedCompleted || (tracker.zeroPointRun && stats.performed > 0)
+            const completed = quotaComplete || (tracker.zeroPointRun && stats.performed > 0)
             logSearchDiagnostic(this.bot, isMobile, {
                 stage: 'outcome',
-                status: tracker.quotaComplete() ? 'completed' : stats.performed > 0 ? 'stopped' : 'skipped',
-                reason: tracker.quotaComplete()
+                status: quotaComplete ? 'completed' : stats.performed > 0 ? 'stopped' : 'skipped',
+                reason: quotaComplete
                     ? 'quota-complete'
-                    : boundedCompleted
-                      ? stats.totalGained === null
-                          ? 'quota-probe-unverified'
-                          : stats.totalGained > 0
-                            ? 'quota-probe-ended'
-                            : 'quota-probe-no-credit'
+                    : probeExhausted
+                      ? 'quota-probe-unverified'
                       : stats.stagnant >= tracker.stagnantLimit
                         ? 'no-progress-limit'
                         : 'search-session-ended',
@@ -135,7 +114,7 @@ export class BrowserSearch extends BaseActivity {
                     completed ? 'confirmed' : 'unconfirmed',
                     tracker.zeroPointRun && completed
                         ? 'bounded-zero-point-run'
-                        : boundedCompleted
+                        : probeExhausted
                           ? 'bounded-quota-probe'
                           : completed
                             ? 'quota-complete'
@@ -280,6 +259,13 @@ export class BrowserSearch extends BaseActivity {
                             isMobile,
                             tracker.context,
                             `batch pointsGained=${batchGained} | currentBalance=${this.bot.userData.currentPoints} | lastQuery="${query}" | ${tracker.progress()}`
+                        )
+                    } else if (tracker.probeBalanceIncreased) {
+                        stats.stagnant = 0
+                        this.bot.logger.info(
+                            isMobile,
+                            tracker.context,
+                            'Balance increased during probe | device credit unknown'
                         )
                     } else {
                         stats.stagnant++
@@ -560,8 +546,8 @@ class PointsTracker implements SearchTracker {
         totalPoints: 0
     }
     pointsGained: number | null = 0
+    probeBalanceIncreased = false
     private baseline?: MissingSearchPoints
-    private baselineBalance = 0
     private measuredTotal = 0
     zeroPointRun = false
     private readonly runOnZeroPoints: boolean
@@ -578,14 +564,14 @@ class PointsTracker implements SearchTracker {
     async prepare(): Promise<boolean> {
         this.missing = await this.searchProgress.getMissing(this.isMobile)
         this.baseline = this.missing
-        this.baselineBalance = Number(this.bot.userData.currentPoints ?? 0)
         this.stagnantLimit = searchStagnantLimit(this.missing.available !== false)
 
         if (this.missing.available === false) {
+            this.pointsGained = null
             this.bot.logger.warn(
                 this.isMobile,
                 this.context,
-                'Search quota unavailable; using balance changes and the idle-search limit to detect completion'
+                'Search quota unavailable; probing for search counter progress'
             )
             return true
         }
@@ -615,17 +601,18 @@ class PointsTracker implements SearchTracker {
     }
 
     async measure(): Promise<number | null> {
+        this.probeBalanceIncreased = false
         try {
+            const previous = this.missing
             const updated = await this.searchProgress.getMissing(this.isMobile)
+            this.probeBalanceIncreased =
+                previous.available === false && updated.available === false && !!updated.balanceIncreased
             this.missing = updated
-            const currentBalance = Number(this.bot.userData.currentPoints ?? 0)
-            const total =
-                this.baseline?.available !== false && updated.available !== false
-                    ? this.searchProgress.gained(this.baseline!, updated)
-                    : Math.max(0, currentBalance - this.baselineBalance)
+            const total = this.baseline ? this.searchProgress.gained(this.baseline, updated) : null
             this.stagnantLimit = searchStagnantLimit(updated.available !== false, total ?? 0)
             this.pointsGained = total
-            if (total === null || total < this.measuredTotal) {
+            if (total === null) return this.searchProgress.gained(previous, updated)
+            if (total < this.measuredTotal) {
                 this.pointsGained = null
                 return null
             }

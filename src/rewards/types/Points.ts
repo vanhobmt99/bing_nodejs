@@ -16,6 +16,7 @@ export interface AppEarnablePoints {
 
 export interface MissingSearchPoints {
     available?: boolean
+    balanceIncreased?: boolean
     earnedPoints?: number
     counterKey?: string
     mobilePoints: number

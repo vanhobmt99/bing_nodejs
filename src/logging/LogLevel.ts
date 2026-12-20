@@ -5,6 +5,7 @@ export function eventLogLevel(data?: DomainEvent): LogEvent['level'] {
     if (data.kind === 'quota') return 'info'
     if (data.kind === 'search-diagnostic') {
         if (data.status === 'failed') return 'error'
+        if (data.stage === 'quota' && data.status === 'unavailable' && (data.attempt ?? 1) > 1) return 'debug'
         return ['unverified', 'unavailable', 'no-credit', 'unknown'].includes(data.status) ? 'warn' : 'info'
     }
     if (data.kind === 'activity') {

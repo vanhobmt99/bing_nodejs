@@ -3,6 +3,7 @@ export interface SearchTracker {
     readonly maxSearches: number
     readonly stagnantLimit: number
     readonly pointsGained: number | null
+    readonly probeBalanceIncreased?: boolean
 
     prepare(): Promise<boolean>
 

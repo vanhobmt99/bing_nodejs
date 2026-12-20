@@ -2,7 +2,7 @@ import { activityResult, activityFailure } from '../ActivityResult'
 import type { BotContext } from '../../../core/BotContext'
 import { executionContext } from '../../../core/ExecutionContext'
 import type { Account } from '../../../core/Account'
-import { SearchProgress, applyEarnSearchQuota, type SearchQuota } from './SearchProgress'
+import { SearchProgress, resolveSearchCounters, type SearchQuota } from './SearchProgress'
 import type { RewardsState } from '../../types/RewardsState'
 import { isSearchCompleted, markSearchCompleted } from '../../../session/SessionStore'
 
@@ -24,11 +24,9 @@ export class SearchManager {
     }
 
     async planSearches(data?: RewardsState): Promise<SearchPlan> {
-        let counters = data?.dashboard.userStatus.counters ?? (await this.progress.getCounters())
-        if (counters.pcSearch === undefined || counters.mobileSearch === undefined) {
-            const earnQuota = await this.bot.rewards?.getEarnSearchQuota?.(false)
-            counters = applyEarnSearchQuota(counters, earnQuota)
-        }
+        const counters = data
+            ? (await resolveSearchCounters(this.bot, data)).counters
+            : await this.progress.getCounters()
         const quotas = this.progress.calculateQuotas(counters)
         const mobileMissing = quotas.mobile.remaining
         const desktopQuota = this.combineQuotas(quotas.desktop, quotas.edge)
@@ -53,6 +51,8 @@ export class SearchManager {
         const desktopCachedComplete =
             !runOnZero &&
             !desktopQuota.available &&
+            // Earlier versions cached Earn's 0/0 as complete for the day.
+            !counters.pcSearchPlaceholder &&
             Boolean(email && sessionPath && isSearchCompleted(sessionPath, email, false, localDate))
 
         const doMobile =

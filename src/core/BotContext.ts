@@ -71,6 +71,8 @@ export class BotContext {
     }
 
     searchTopicsCache: { key: string; topics: Promise<QueryTopic[]> } | null = null
+    readonly usedSearchTopics = new Set<string>()
+    readonly usedSearchQueries = new Set<string>()
     readonly attemptedPunchcardChildren = new Set<string>()
 
     accessTokens = { mobile: '', desktop: '' }
